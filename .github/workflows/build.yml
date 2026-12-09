@@ -1,0 +1,203 @@
+name: build
+
+# Build do Cortex Desktop para macOS (.dmg) e Windows (.msi).
+# Dispara em tag de versao (v0.1.0, v1.2.3-beta.1) e por execucao manual.
+# Nao faz push, nao cria release publica: o pacote fica anexado a execucao.
+on:
+  push:
+    tags:
+      - "v[0-9]+.[0-9]+.[0-9]+*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Versao do build manual (ex.: 0.1.0). Vazio = versao do tauri.conf.json."
+        required: false
+        default: ""
+
+# Permissoes minimas: so ler o codigo. Nenhum passo cria release.
+permissions:
+  contents: read
+
+# Um build por ref por vez; tag nova cancela o anterior da mesma tag.
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  # 1. Testes do nucleo (sem Tauri) no Linux. O pacote depende deste job.
+  test:
+    name: teste do nucleo (Linux)
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    steps:
+      - name: baixar o codigo
+        uses: actions/checkout@v4
+
+      - name: instalar Rust estavel
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+
+      - name: cache do cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            app/target
+          key: ${{ runner.os }}-cargo-test-${{ hashFiles('app/Cargo.lock', 'app/**/Cargo.toml') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-test-
+
+      - name: cargo fmt --check
+        working-directory: app
+        run: cargo fmt --all -- --check
+
+      - name: cargo test do nucleo
+        working-directory: app
+        run: cargo test -p cortex-desktop-core --all-targets 2>&1 | tee cargo-test-core.txt
+
+      - name: guardar a saida dos testes
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cargo-test-core
+          path: app/cargo-test-core.txt
+          if-no-files-found: warn
+          retention-days: 14
+
+  # 2. Empacotamento. Roda so se o teste do nucleo passou.
+  build:
+    name: pacote ${{ matrix.label }}
+    needs: test
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: macOS (Apple Silicon + Intel)
+            os: macos-14
+            target: universal-apple-darwin
+            bundle: dmg
+          - label: Windows x64
+            os: windows-2022
+            target: x86_64-pc-windows-msvc
+            bundle: msi
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    steps:
+      - name: baixar o codigo
+        uses: actions/checkout@v4
+
+      - name: instalar Rust estavel com o alvo do pacote
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: cache do cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            app/target
+          key: ${{ runner.os }}-${{ matrix.target }}-cargo-build-${{ hashFiles('app/Cargo.lock', 'app/**/Cargo.toml') }}
+          restore-keys: |
+            ${{ runner.os }}-${{ matrix.target }}-cargo-build-
+
+      # ---------------------------------------------------------------------
+      # Assinatura Apple: so liga quando os secrets existirem.
+      # `secrets.*` nao existe dentro de `if:` de job, por isso a decisao vira
+      # um output de passo, avaliado uma vez. Sem secret, o .dmg sai sem assinar.
+      # ---------------------------------------------------------------------
+      - name: decidir assinatura e notarizacao Apple
+        if: runner.os == 'macOS'
+        id: apple_signing
+        shell: bash
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+        run: |
+          if [ -n "${APPLE_CERTIFICATE:-}" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+            echo "Assinatura Apple: LIGADA (certificado presente nos secrets)."
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "Assinatura Apple: DESLIGADA (sem APPLE_CERTIFICATE). O .dmg sai sem assinar."
+          fi
+
+      - name: importar certificado Apple no chaveiro temporario
+        if: runner.os == 'macOS' && steps.apple_signing.outputs.enabled == 'true'
+        uses: apple-actions/import-codesign-certs@v3
+        with:
+          p12-file-base64: ${{ secrets.APPLE_CERTIFICATE }}
+          p12-password: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+
+      - name: escrever a chave de notarizacao da App Store Connect
+        if: runner.os == 'macOS' && steps.apple_signing.outputs.enabled == 'true'
+        shell: bash
+        env:
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/private_keys"
+          if [ -n "${APPLE_API_KEY_P8:-}" ]; then
+            printf '%s' "$APPLE_API_KEY_P8" | base64 --decode > "$HOME/private_keys/AuthKey_${APPLE_API_KEY_ID}.p8"
+            chmod 600 "$HOME/private_keys/AuthKey_${APPLE_API_KEY_ID}.p8"
+            {
+              echo "APPLE_API_ISSUER=$APPLE_API_ISSUER"
+              echo "APPLE_API_KEY=$HOME/private_keys/AuthKey_${APPLE_API_KEY_ID}.p8"
+              echo "APPLE_API_KEY_PATH=$HOME/private_keys/AuthKey_${APPLE_API_KEY_ID}.p8"
+            } >> "$GITHUB_ENV"
+          else
+            echo "AVISO: certificado presente mas APPLE_API_KEY_P8 vazio: o .dmg sai assinado e NAO notarizado."
+          fi
+
+      # ---------------------------------------------------------------------
+      # Assinatura Windows: o tauri-action assina o .msi quando recebe o
+      # certificado em base64. Sem o secret, sai sem assinar.
+      # ---------------------------------------------------------------------
+      - name: decidir assinatura Windows
+        if: runner.os == 'Windows'
+        id: windows_signing
+        shell: pwsh
+        env:
+          WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
+        run: |
+          if ([string]::IsNullOrEmpty($env:WINDOWS_CERTIFICATE)) {
+            "enabled=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+            Write-Output "Assinatura Windows: DESLIGADA (sem WINDOWS_CERTIFICATE). O .msi sai sem assinar."
+          } else {
+            "enabled=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+            Write-Output "Assinatura Windows: LIGADA (certificado presente nos secrets)."
+          }
+
+      - name: compilar o app e gerar o pacote
+        uses: tauri-apps/tauri-action@v0
+        env:
+          # Notarizacao por Apple ID e senha de app (alternativa a chave de API).
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          # Assinatura Windows: vazia enquanto nao houver certificado.
+          WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
+          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+        with:
+          projectPath: app
+          args: --target ${{ matrix.target }} --bundles ${{ matrix.bundle }}
+          # Sem release: o pacote fica como artefato da execucao, nada e publicado.
+          tauriScript: ""
+          releaseId: ""
+
+      - name: guardar o pacote gerado
+        uses: actions/upload-artifact@v4
+        with:
+          name: cortex-desktop-${{ matrix.target }}
+          path: |
+            app/target/**/bundle/dmg/*.dmg
+            app/target/**/bundle/msi/*.msi
+          if-no-files-found: error
+          retention-days: 30

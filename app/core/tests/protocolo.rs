@@ -63,7 +63,12 @@ fn welcome_payload(token: Option<&str>, max_file: u64) -> Value {
 
 #[test]
 fn hello_with_pairing_code_carries_method_and_code() {
-    let text = hello_frame("hell-0001", &Auth::PairingCode(SecretString::new("ABCD-2345")), &device(), false);
+    let text = hello_frame(
+        "hell-0001",
+        &Auth::PairingCode(SecretString::new("ABCD-2345")),
+        &device(),
+        false,
+    );
     let value: Value = serde_json::from_str(&text).unwrap();
     assert_eq!(value["v"], PROTOCOL_VERSION);
     assert_eq!(value["type"], "hello");
@@ -76,7 +81,12 @@ fn hello_with_pairing_code_carries_method_and_code() {
 
 #[test]
 fn hello_with_token_carries_method_and_token_and_marks_paused() {
-    let text = hello_frame("hell-0002", &Auth::Token(SecretString::new(TOKEN)), &device(), true);
+    let text = hello_frame(
+        "hell-0002",
+        &Auth::Token(SecretString::new(TOKEN)),
+        &device(),
+        true,
+    );
     let value: Value = serde_json::from_str(&text).unwrap();
     assert_eq!(value["payload"]["auth"]["method"], "token");
     assert_eq!(value["payload"]["auth"]["token"], TOKEN);
@@ -116,7 +126,9 @@ fn malformed_envelopes_are_rejected_with_the_right_reason() {
     );
     // versão errada
     assert_eq!(
-        parse_inbound(&json!({ "v": 2, "id": "abcd-0001", "type": "ping", "payload": {} }).to_string()),
+        parse_inbound(
+            &json!({ "v": 2, "id": "abcd-0001", "type": "ping", "payload": {} }).to_string()
+        ),
         Err(ParseError::UnsupportedVersion)
     );
     // id curto, com espaço e longo demais
@@ -128,14 +140,21 @@ fn malformed_envelopes_are_rejected_with_the_right_reason() {
         parse_inbound(&frame("ping", "com espaco aqui", json!({}))),
         Err(ParseError::BadId)
     );
-    assert_eq!(parse_inbound(&frame("ping", &"a".repeat(65), json!({}))), Err(ParseError::BadId));
+    assert_eq!(
+        parse_inbound(&frame("ping", &"a".repeat(65), json!({}))),
+        Err(ParseError::BadId)
+    );
 }
 
 #[test]
 fn request_frame_is_validated() {
     // params ausente ou não-objeto
     assert_eq!(
-        parse_inbound(&frame("request", "reqs-0001", json!({ "tool": "file_read" }))),
+        parse_inbound(&frame(
+            "request",
+            "reqs-0001",
+            json!({ "tool": "file_read" })
+        )),
         Err(ParseError::BadPayload("params precisa ser objeto"))
     );
     // sem tool
@@ -169,7 +188,10 @@ fn request_frame_is_validated() {
 
 #[test]
 fn unknown_type_is_ignored_not_fatal() {
-    assert_eq!(parse_inbound(&frame("telemetry", "tele-0001", json!({ "x": 1 }))), Ok(Inbound::Ignored));
+    assert_eq!(
+        parse_inbound(&frame("telemetry", "tele-0001", json!({ "x": 1 }))),
+        Ok(Inbound::Ignored)
+    );
 }
 
 #[test]
@@ -184,7 +206,11 @@ fn frame_over_two_mib_is_rejected_before_parsing() {
 
 #[test]
 fn welcome_clamps_server_limits_to_local_ceiling() {
-    let text = frame("welcome", "welc-0001", welcome_payload(Some(TOKEN), 10 * 1024 * 1024));
+    let text = frame(
+        "welcome",
+        "welc-0001",
+        welcome_payload(Some(TOKEN), 10 * 1024 * 1024),
+    );
     match parse_inbound(&text) {
         Ok(Inbound::Welcome(welcome)) => {
             assert_eq!(welcome.limits.max_file_bytes, MAX_FILE_BYTES);
@@ -252,24 +278,46 @@ fn token_rules() {
 #[test]
 fn cancel_ping_pong_revoked_and_error_roundtrip() {
     assert_eq!(
-        parse_inbound(&frame("cancel", "canc-0001", json!({ "target_id": "reqs-0003" }))),
-        Ok(Inbound::Cancel { target_id: "reqs-0003".into() })
+        parse_inbound(&frame(
+            "cancel",
+            "canc-0001",
+            json!({ "target_id": "reqs-0003" })
+        )),
+        Ok(Inbound::Cancel {
+            target_id: "reqs-0003".into()
+        })
     );
     assert_eq!(
-        parse_inbound(&frame("cancel", "canc-0002", json!({ "target_id": "curto" }))),
+        parse_inbound(&frame(
+            "cancel",
+            "canc-0002",
+            json!({ "target_id": "curto" })
+        )),
         Err(ParseError::BadId)
     );
     assert_eq!(
         parse_inbound(&frame("cancel", "canc-0003", json!({}))),
         Err(ParseError::BadPayload("cancel sem target_id"))
     );
-    assert_eq!(parse_inbound(&frame("ping", "ping-0001", json!({}))), Ok(Inbound::Ping { id: "ping-0001".into() }));
+    assert_eq!(
+        parse_inbound(&frame("ping", "ping-0001", json!({}))),
+        Ok(Inbound::Ping {
+            id: "ping-0001".into()
+        })
+    );
 
-    let pong: Value = serde_json::from_str(&cortex_desktop_core::protocol::pong_frame("ping-0001", true)).unwrap();
+    let pong: Value = serde_json::from_str(&cortex_desktop_core::protocol::pong_frame(
+        "ping-0001",
+        true,
+    ))
+    .unwrap();
     assert_eq!(pong["type"], "pong");
     assert_eq!(pong["payload"]["paused"], true);
 
-    assert_eq!(parse_inbound(&frame("revoked", "revk-0001", json!({}))), Ok(Inbound::Revoked));
+    assert_eq!(
+        parse_inbound(&frame("revoked", "revk-0001", json!({}))),
+        Ok(Inbound::Revoked)
+    );
 
     match parse_inbound(&frame(
         "error",
@@ -318,7 +366,11 @@ fn error_codes_are_the_standard_strings() {
 
 #[test]
 fn response_frames_are_well_formed() {
-    let ok = cortex_desktop_core::protocol::response_ok("reqs-0001", Tool::AppList, json!({ "running": [] }));
+    let ok = cortex_desktop_core::protocol::response_ok(
+        "reqs-0001",
+        Tool::AppList,
+        json!({ "running": [] }),
+    );
     let value: Value = serde_json::from_str(&ok).unwrap();
     assert_eq!(value["type"], "response");
     assert_eq!(value["payload"]["ok"], true);
@@ -329,13 +381,20 @@ fn response_frames_are_well_formed() {
     let value: Value = serde_json::from_str(&err).unwrap();
     assert_eq!(value["payload"]["ok"], false);
     assert_eq!(value["payload"]["error"]["code"], "not_found");
-    assert!(value["payload"].get("tool").is_none(), "ferramenta desconhecida não vai no tool");
+    assert!(
+        value["payload"].get("tool").is_none(),
+        "ferramenta desconhecida não vai no tool"
+    );
 }
 
 #[test]
 fn response_above_frame_limit_becomes_too_large() {
     let big = "x".repeat(5_000);
-    let frame = cortex_desktop_core::protocol::response_ok("reqs-0003", Tool::FileRead, json!({ "content": big }));
+    let frame = cortex_desktop_core::protocol::response_ok(
+        "reqs-0003",
+        Tool::FileRead,
+        json!({ "content": big }),
+    );
     let fitted = fit_frame("reqs-0003", Some(Tool::FileRead), frame, 1_000);
     let value: Value = serde_json::from_str(&fitted).unwrap();
     assert_eq!(value["payload"]["ok"], false);
@@ -369,12 +428,22 @@ fn events_carry_no_content_and_no_paths() {
     assert!(value["payload"].get("content").is_none());
 
     // Ferramenta desconhecida não gera evento (o schema exige `tool`).
-    assert!(cortex_desktop_core::protocol::event_action_log("reqs-0005", None, None, None, None).is_none());
+    assert!(
+        cortex_desktop_core::protocol::event_action_log("reqs-0005", None, None, None, None)
+            .is_none()
+    );
 }
 
 #[test]
 fn tool_names_roundtrip_and_unknown_is_none() {
-    for tool in [Tool::AppList, Tool::AppOpen, Tool::AppClose, Tool::FileRead, Tool::FileWrite, Tool::FileList] {
+    for tool in [
+        Tool::AppList,
+        Tool::AppOpen,
+        Tool::AppClose,
+        Tool::FileRead,
+        Tool::FileWrite,
+        Tool::FileList,
+    ] {
         assert_eq!(Tool::parse(tool.as_str()), Some(tool));
     }
     assert_eq!(Tool::parse("local_run"), None);

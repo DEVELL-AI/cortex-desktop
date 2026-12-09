@@ -282,7 +282,13 @@ impl LocalLog {
         self.append_at(now, level, message, mode)
     }
 
-    fn append_at(&self, secs: u64, level: Level, message: &str, mode: RedactMode) -> io::Result<()> {
+    fn append_at(
+        &self,
+        secs: u64,
+        level: Level,
+        message: &str,
+        mode: RedactMode,
+    ) -> io::Result<()> {
         let _guard = self.lock.lock().unwrap_or_else(|p| p.into_inner());
         // Uma linha só, sem invisível, e só então a redação de segredo.
         let single_line = to_single_visible_line(message);
@@ -344,7 +350,10 @@ mod tests {
 
     #[test]
     fn redacts_key_value_pairs() {
-        assert_eq!(redact("login token=abc123 ok"), format!("login token={REDACTED} ok"));
+        assert_eq!(
+            redact("login token=abc123 ok"),
+            format!("login token={REDACTED} ok")
+        );
         assert!(!redact(r#"{"token":"abc123","x":1}"#).contains("abc123"));
         assert!(!redact("password: hunter2").contains("hunter2"));
         assert!(!redact("pairing_code=ABCD-2345").contains("ABCD-2345"));
@@ -379,7 +388,10 @@ mod tests {
         let caminho = "/Users/ana/Documentos/Cortex/relatorios/2025/resumo.md";
         assert!(caminho.len() >= LONG_WORD_LEN);
         let out = redact_target(caminho);
-        assert!(out.contains("resumo.md"), "caminho longo virou segredo: {out}");
+        assert!(
+            out.contains("resumo.md"),
+            "caminho longo virou segredo: {out}"
+        );
         assert!(!out.contains(REDACTED));
     }
 
@@ -394,7 +406,10 @@ mod tests {
     fn message_mode_and_field_mode_differ_only_on_long_words() {
         let linha = "request id=req-0123456789abcdef tool=file_read target=/Users/ana/Projetos/relatorios/2025/resumo.md";
         let livre = redact(linha);
-        assert!(livre.contains(REDACTED), "modo mensagem mascara palavra longa");
+        assert!(
+            livre.contains(REDACTED),
+            "modo mensagem mascara palavra longa"
+        );
         let campo = redact_with(linha, RedactMode::KnownField);
         assert!(campo.contains("resumo.md"));
         assert!(campo.contains("req-0123456789abcdef"));
@@ -417,7 +432,8 @@ mod tests {
     fn newlines_cannot_forge_lines() {
         let dir = TempDir::new().unwrap();
         let log = LocalLog::new(dir.path().join("app.log"), 10_000, 2);
-        log.append(Level::Info, "linha1\n2026-01-01T00:00:00Z ERROR falsa").unwrap();
+        log.append(Level::Info, "linha1\n2026-01-01T00:00:00Z ERROR falsa")
+            .unwrap();
         assert_eq!(log.tail(10).unwrap().len(), 1);
     }
 
@@ -434,8 +450,14 @@ mod tests {
         log.append_field(Level::Info, "target=/tmp/evil\u{202E}txt.sh result=ok")
             .unwrap();
         let text = fs::read_to_string(log.path()).unwrap();
-        assert!(!text.contains('\u{202E}'), "marca de direção chegou ao arquivo: {text:?}");
-        assert!(text.contains("/tmp/evil txt.sh"), "o nome real tem de continuar legível");
+        assert!(
+            !text.contains('\u{202E}'),
+            "marca de direção chegou ao arquivo: {text:?}"
+        );
+        assert!(
+            text.contains("/tmp/evil txt.sh"),
+            "o nome real tem de continuar legível"
+        );
     }
 
     #[test]
@@ -446,7 +468,10 @@ mod tests {
             .unwrap();
         let text = fs::read_to_string(log.path()).unwrap();
         for invisivel in ['\u{0007}', '\u{200B}', '\u{2066}'] {
-            assert!(!text.contains(invisivel), "invisível {invisivel:?} chegou ao arquivo");
+            assert!(
+                !text.contains(invisivel),
+                "invisível {invisivel:?} chegou ao arquivo"
+            );
         }
         assert!(text.contains("requester=dash board x y"));
     }
@@ -455,7 +480,8 @@ mod tests {
     fn regression_a3_message_mode_also_strips_invisible() {
         let dir = TempDir::new().unwrap();
         let log = LocalLog::new(dir.path().join("app.log"), 10_000, 1);
-        log.append(Level::Warn, "antes\u{2069}depois\tdepois").unwrap();
+        log.append(Level::Warn, "antes\u{2069}depois\tdepois")
+            .unwrap();
         let text = fs::read_to_string(log.path()).unwrap();
         assert!(!text.contains('\u{2069}'));
         assert!(text.contains("antes depois"));
@@ -463,8 +489,10 @@ mod tests {
 
     #[test]
     fn invisible_control_classification_is_exact() {
-        for c in ['\n', '\r', '\t', '\u{0000}', '\u{001F}', '\u{007F}', '\u{0085}', '\u{200B}',
-                  '\u{200E}', '\u{202E}', '\u{2066}', '\u{FEFF}'] {
+        for c in [
+            '\n', '\r', '\t', '\u{0000}', '\u{001F}', '\u{007F}', '\u{0085}', '\u{200B}',
+            '\u{200E}', '\u{202E}', '\u{2066}', '\u{FEFF}',
+        ] {
             assert!(is_invisible_control(c), "{c:?} devia ser invisível");
         }
         for c in ['a', 'á', '/', '-', '漢'] {
@@ -477,7 +505,8 @@ mod tests {
         let dir = TempDir::new().unwrap();
         let log = LocalLog::new(dir.path().join("app.log"), 120, 2);
         for i in 0..30 {
-            log.append(Level::Info, &format!("mensagem numero {i}")).unwrap();
+            log.append(Level::Info, &format!("mensagem numero {i}"))
+                .unwrap();
         }
         assert!(dir.path().join("app.log").exists());
         assert!(dir.path().join("app.log.1").exists());
@@ -505,7 +534,8 @@ mod tests {
     fn secrets_never_reach_the_file() {
         let dir = TempDir::new().unwrap();
         let log = LocalLog::new(dir.path().join("app.log"), 10_000, 1);
-        log.append(Level::Error, "falha com token=SEGREDO123 no envio").unwrap();
+        log.append(Level::Error, "falha com token=SEGREDO123 no envio")
+            .unwrap();
         let text = fs::read_to_string(log.path()).unwrap();
         assert!(!text.contains("SEGREDO123"));
     }
@@ -514,12 +544,19 @@ mod tests {
     fn append_field_keeps_path_and_masks_secret() {
         let dir = TempDir::new().unwrap();
         let log = LocalLog::new(dir.path().join("app.log"), 10_000, 1);
-        log.append_field(Level::Warn, "target=/Users/ana/Projetos/relatorios/2025/resumo.md")
+        log.append_field(
+            Level::Warn,
+            "target=/Users/ana/Projetos/relatorios/2025/resumo.md",
+        )
+        .unwrap();
+        log.append_field(Level::Warn, "target=SEGREDO123abc def")
             .unwrap();
-        log.append_field(Level::Warn, "target=SEGREDO123abc def").unwrap();
         let text = fs::read_to_string(log.path()).unwrap();
         assert!(text.contains("resumo.md"));
-        assert!(text.contains("target=SEGREDO123abc"), "campo conhecido não mascara palavra curta");
+        assert!(
+            text.contains("target=SEGREDO123abc"),
+            "campo conhecido não mascara palavra curta"
+        );
         assert!(!text.contains("token="));
     }
 

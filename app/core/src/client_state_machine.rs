@@ -41,12 +41,18 @@ pub enum AuthPlan {
 ///
 /// `code` é o código que o usuário acabou de digitar (ainda não normalizado
 /// aqui; a normalização é do `pairing`). `vaulted` é o que o cofre devolveu.
-pub fn plan_auth(config: &AppConfig, vaulted: Option<&StoredToken>, code: Option<&str>) -> AuthPlan {
+pub fn plan_auth(
+    config: &AppConfig,
+    vaulted: Option<&StoredToken>,
+    code: Option<&str>,
+) -> AuthPlan {
     if let Some(code) = code {
         return AuthPlan::UsePairingCode(code.to_owned());
     }
     let Some(stored) = vaulted else {
-        return AuthPlan::NeedPairing { host_changed: false };
+        return AuthPlan::NeedPairing {
+            host_changed: false,
+        };
     };
     let host = match crate::config::server_host_of(&config.server_url) {
         Some(host) => host,
@@ -181,13 +187,18 @@ mod tests {
         let cfg = config("wss://cortex.exemplo.com/d", "");
         assert_eq!(
             plan_auth(&cfg, None, None),
-            AuthPlan::NeedPairing { host_changed: false }
+            AuthPlan::NeedPairing {
+                host_changed: false
+            }
         );
     }
 
     #[test]
     fn no_secret_means_no_auth_frame() {
-        assert!(to_auth(&AuthPlan::NeedPairing { host_changed: false }).is_none());
+        assert!(to_auth(&AuthPlan::NeedPairing {
+            host_changed: false
+        })
+        .is_none());
         assert!(matches!(
             to_auth(&AuthPlan::UseToken("tok".into())),
             Some(Auth::Token(_))

@@ -147,7 +147,10 @@ fn run_command(program: &str, args: &[&str]) -> Result<String, AppError> {
         .output()
         .map_err(|e| AppError::Failed(format!("{program}: {e}")))?;
     if !output.status.success() {
-        return Err(AppError::Failed(format!("{program} terminou com {}", output.status)));
+        return Err(AppError::Failed(format!(
+            "{program} terminou com {}",
+            output.status
+        )));
     }
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
@@ -187,7 +190,10 @@ impl AppController for MacApps {
     }
 
     fn list_running(&self) -> Result<Vec<RunningApp>, AppError> {
-        Ok(parse_ps_output(&run_command("ps", &["-axo", "pid=,comm="])?))
+        Ok(parse_ps_output(&run_command(
+            "ps",
+            &["-axo", "pid=,comm="],
+        )?))
     }
 
     fn open_app(&self, name: &str) -> Result<(), AppError> {
@@ -283,7 +289,11 @@ impl WindowsApps {
             };
             if kind.is_dir() {
                 Self::collect_shortcuts(&path, depth + 1, out);
-            } else if path.extension().map(|e| e.eq_ignore_ascii_case("lnk")).unwrap_or(false) {
+            } else if path
+                .extension()
+                .map(|e| e.eq_ignore_ascii_case("lnk"))
+                .unwrap_or(false)
+            {
                 if let Some(stem) = path.file_stem() {
                     out.push((stem.to_string_lossy().into_owned(), path.clone()));
                 }
@@ -419,8 +429,14 @@ linha quebrada
     #[test]
     fn pids_match_by_normalized_name() {
         let running = vec![
-            RunningApp { name: "Safari".into(), pid: Some(5) },
-            RunningApp { name: "Notes".into(), pid: Some(6) },
+            RunningApp {
+                name: "Safari".into(),
+                pid: Some(5),
+            },
+            RunningApp {
+                name: "Notes".into(),
+                pid: Some(6),
+            },
         ];
         assert_eq!(pids_for(&running, "safari.app"), vec![5]);
         assert!(pids_for(&running, "Terminal").is_empty());

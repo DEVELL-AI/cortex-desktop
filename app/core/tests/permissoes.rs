@@ -23,11 +23,13 @@ use std::path::Path;
 use std::sync::{Arc, RwLock};
 
 use cortex_desktop_core::apps::{AllowedApps, AppController, FakeApps};
-use cortex_desktop_core::handlers::{Confirmer, ConfirmRequest, Dispatcher, DispatcherOptions};
+use cortex_desktop_core::handlers::{ConfirmRequest, Confirmer, Dispatcher, DispatcherOptions};
 use cortex_desktop_core::log::LocalLog;
 use cortex_desktop_core::pause::PauseState;
 use cortex_desktop_core::permissions::{Access, FolderPermissions, PermissionError};
-use cortex_desktop_core::protocol::{ErrorCode, IncomingRequest, Limits, ToolError, MAX_FILE_BYTES};
+use cortex_desktop_core::protocol::{
+    ErrorCode, IncomingRequest, Limits, ToolError, MAX_FILE_BYTES,
+};
 
 use serde_json::{json, Value};
 use tempfile::TempDir;
@@ -44,7 +46,10 @@ struct FixedConfirmer {
 
 impl Confirmer for FixedConfirmer {
     fn confirm(&self, request: &ConfirmRequest) -> bool {
-        self.seen.lock().unwrap_or_else(|p| p.into_inner()).push(request.clone());
+        self.seen
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .push(request.clone());
         self.answer
     }
 }
@@ -71,7 +76,10 @@ fn bench() -> Bench {
     allowed.add("Notes");
     allowed.add("Safari");
 
-    let confirmations = Arc::new(FixedConfirmer { answer: true, seen: std::sync::Mutex::new(Vec::new()) });
+    let confirmations = Arc::new(FixedConfirmer {
+        answer: true,
+        seen: std::sync::Mutex::new(Vec::new()),
+    });
     let pause = PauseState::new(false);
     let log = Arc::new(LocalLog::new(log_dir.path().join("app.log"), 4_000_000, 2));
 
@@ -87,7 +95,16 @@ fn bench() -> Bench {
         DispatcherOptions::instant(),
     );
 
-    Bench { dispatcher, root, apps, pause, log, confirmations, _root_dir: root_dir, _log_dir: log_dir }
+    Bench {
+        dispatcher,
+        root,
+        apps,
+        pause,
+        log,
+        confirmations,
+        _root_dir: root_dir,
+        _log_dir: log_dir,
+    }
 }
 
 fn request(tool: &str, params: Value) -> IncomingRequest {
@@ -141,7 +158,10 @@ fn allowed_folder_reads_and_writes_inside() {
 #[test]
 fn relative_path_is_refused() {
     let b = bench();
-    assert_eq!(code(call(&b, "file_read", json!({ "path": "nota.txt" }))), ErrorCode::InvalidParams);
+    assert_eq!(
+        code(call(&b, "file_read", json!({ "path": "nota.txt" }))),
+        ErrorCode::InvalidParams
+    );
     // E a camada de permissões, sozinha, diz "não absoluto".
     let perms = FolderPermissions::from_saved(vec![b.root.clone()]);
     assert_eq!(
@@ -158,15 +178,24 @@ fn parent_component_is_refused_even_when_it_lands_inside() {
 
     // Sai e volta para dentro: ainda assim recusado (checagem léxica primeiro).
     let sneaky = format!("{}/sub/../nota.txt", b.root.display());
-    assert_eq!(code(call(&b, "file_read", json!({ "path": sneaky }))), ErrorCode::PermissionDenied);
+    assert_eq!(
+        code(call(&b, "file_read", json!({ "path": sneaky }))),
+        ErrorCode::PermissionDenied
+    );
 
     // Tentativa de escapar da pasta liberada.
     let escape = format!("{}/../fora.txt", b.root.display());
-    assert_eq!(code(call(&b, "file_read", json!({ "path": escape }))), ErrorCode::PermissionDenied);
+    assert_eq!(
+        code(call(&b, "file_read", json!({ "path": escape }))),
+        ErrorCode::PermissionDenied
+    );
 
     let perms = FolderPermissions::from_saved(vec![b.root.clone()]);
     assert_eq!(
-        perms.resolve(&b.root.join("sub").join("..").join("nota.txt"), Access::Read),
+        perms.resolve(
+            &b.root.join("sub").join("..").join("nota.txt"),
+            Access::Read
+        ),
         Err(PermissionError::ParentComponent)
     );
 }
@@ -177,17 +206,39 @@ fn folder_not_released_is_denied_before_existence_is_known() {
     let outside = TempDir::new().unwrap();
     fs::write(outside.path().join("existe.txt"), "x").unwrap();
 
-    let real = outside.path().join("existe.txt").to_string_lossy().into_owned();
-    let ghost = outside.path().join("nao-existe.txt").to_string_lossy().into_owned();
+    let real = outside
+        .path()
+        .join("existe.txt")
+        .to_string_lossy()
+        .into_owned();
+    let ghost = outside
+        .path()
+        .join("nao-existe.txt")
+        .to_string_lossy()
+        .into_owned();
 
     // Mesmo código para arquivo que existe e que não existe: nada vaza.
-    assert_eq!(code(call(&b, "file_read", json!({ "path": real }))), ErrorCode::PermissionDenied);
-    assert_eq!(code(call(&b, "file_read", json!({ "path": ghost }))), ErrorCode::PermissionDenied);
+    assert_eq!(
+        code(call(&b, "file_read", json!({ "path": real }))),
+        ErrorCode::PermissionDenied
+    );
+    assert_eq!(
+        code(call(&b, "file_read", json!({ "path": ghost }))),
+        ErrorCode::PermissionDenied
+    );
 
     // Escrever fora também é recusado e não cria nada.
-    let target = outside.path().join("criado.txt").to_string_lossy().into_owned();
+    let target = outside
+        .path()
+        .join("criado.txt")
+        .to_string_lossy()
+        .into_owned();
     assert_eq!(
-        code(call(&b, "file_write", json!({ "path": target, "content": "x" }))),
+        code(call(
+            &b,
+            "file_write",
+            json!({ "path": target, "content": "x" })
+        )),
         ErrorCode::PermissionDenied
     );
     assert!(!outside.path().join("criado.txt").exists());
@@ -228,9 +279,20 @@ fn symlink_pointing_outside_the_folder_is_denied() {
     symlink(outside.path().join("segredo.txt"), b.root.join("link.txt")).unwrap();
     symlink(outside.path(), b.root.join("atalho")).unwrap();
 
-    assert_eq!(code(call(&b, "file_read", json!({ "path": inside(&b, "link.txt") }))), ErrorCode::PermissionDenied);
     assert_eq!(
-        code(call(&b, "file_read", json!({ "path": inside(&b, "atalho/segredo.txt") }))),
+        code(call(
+            &b,
+            "file_read",
+            json!({ "path": inside(&b, "link.txt") })
+        )),
+        ErrorCode::PermissionDenied
+    );
+    assert_eq!(
+        code(call(
+            &b,
+            "file_read",
+            json!({ "path": inside(&b, "atalho/segredo.txt") })
+        )),
         ErrorCode::PermissionDenied
     );
     // Gravar pelo link também é recusado e não altera o arquivo de fora.
@@ -242,7 +304,10 @@ fn symlink_pointing_outside_the_folder_is_denied() {
         )),
         ErrorCode::PermissionDenied
     );
-    assert_eq!(fs::read_to_string(outside.path().join("segredo.txt")).unwrap(), "s");
+    assert_eq!(
+        fs::read_to_string(outside.path().join("segredo.txt")).unwrap(),
+        "s"
+    );
 }
 
 #[cfg(unix)]
@@ -297,15 +362,32 @@ fn sensitive_folders_and_files_are_denied_even_inside_released_folder() {
     fs::write(b.root.join("id_rsa"), "k").unwrap();
 
     assert_eq!(
-        code(call(&b, "file_read", json!({ "path": inside(&b, ".ssh/config") }))),
+        code(call(
+            &b,
+            "file_read",
+            json!({ "path": inside(&b, ".ssh/config") })
+        )),
         ErrorCode::PermissionDenied
     );
-    assert_eq!(code(call(&b, "file_read", json!({ "path": inside(&b, ".env") }))), ErrorCode::PermissionDenied);
-    assert_eq!(code(call(&b, "file_read", json!({ "path": inside(&b, "id_rsa") }))), ErrorCode::PermissionDenied);
+    assert_eq!(
+        code(call(&b, "file_read", json!({ "path": inside(&b, ".env") }))),
+        ErrorCode::PermissionDenied
+    );
+    assert_eq!(
+        code(call(
+            &b,
+            "file_read",
+            json!({ "path": inside(&b, "id_rsa") })
+        )),
+        ErrorCode::PermissionDenied
+    );
 
     // A pasta sensível também não pode ser liberada pelo usuário.
     let mut perms = FolderPermissions::new();
-    assert_eq!(perms.add_folder(&b.root.join(".ssh")), Err(PermissionError::Sensitive));
+    assert_eq!(
+        perms.add_folder(&b.root.join(".ssh")),
+        Err(PermissionError::Sensitive)
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -318,23 +400,49 @@ fn paused_blocks_every_tool_and_creates_nothing() {
     fs::write(b.root.join("nota.txt"), "x").unwrap();
     b.pause.set_paused(true);
 
-    for tool in ["app_list", "app_open", "app_close", "file_read", "file_write", "file_list", "local_run"] {
-        assert_eq!(code(call(&b, tool, json!({}))), ErrorCode::Paused, "ferramenta {tool}");
+    for tool in [
+        "app_list",
+        "app_open",
+        "app_close",
+        "file_read",
+        "file_write",
+        "file_list",
+        "local_run",
+    ] {
+        assert_eq!(
+            code(call(&b, tool, json!({}))),
+            ErrorCode::Paused,
+            "ferramenta {tool}"
+        );
     }
 
     // Mesmo com parâmetros válidos, nada é lido nem escrito.
     let _ = call(&b, "file_read", json!({ "path": inside(&b, "nota.txt") }));
-    let _ = call(&b, "file_write", json!({ "path": inside(&b, "novo.txt"), "content": "x" }));
+    let _ = call(
+        &b,
+        "file_write",
+        json!({ "path": inside(&b, "novo.txt"), "content": "x" }),
+    );
     assert!(!b.root.join("novo.txt").exists());
     // E nenhuma ação chegou ao sistema operacional.
-    assert!(b.apps.calls().is_empty(), "nada pode chegar ao sistema com o app pausado");
+    assert!(
+        b.apps.calls().is_empty(),
+        "nada pode chegar ao sistema com o app pausado"
+    );
 }
 
 #[test]
 fn unpausing_restores_actions() {
     let b = bench();
     b.pause.set_paused(true);
-    assert_eq!(code(call(&b, "file_list", json!({ "path": b.root.to_string_lossy() }))), ErrorCode::Paused);
+    assert_eq!(
+        code(call(
+            &b,
+            "file_list",
+            json!({ "path": b.root.to_string_lossy() })
+        )),
+        ErrorCode::Paused
+    );
     b.pause.set_paused(false);
     assert!(call(&b, "file_list", json!({ "path": b.root.to_string_lossy() })).is_ok());
 }
@@ -349,14 +457,23 @@ fn file_larger_than_one_mib_is_refused_on_write() {
     // 1 MiB + 1 byte: recusado, e nada é criado.
     let big = "a".repeat(MAX_FILE_BYTES + 1);
     assert_eq!(
-        code(call(&b, "file_write", json!({ "path": inside(&b, "grande.txt"), "content": big }))),
+        code(call(
+            &b,
+            "file_write",
+            json!({ "path": inside(&b, "grande.txt"), "content": big })
+        )),
         ErrorCode::TooLarge
     );
     assert!(!b.root.join("grande.txt").exists());
 
     // Exatamente 1 MiB cabe.
     let exact = "a".repeat(MAX_FILE_BYTES);
-    let ok = call(&b, "file_write", json!({ "path": inside(&b, "exato.txt"), "content": exact })).unwrap();
+    let ok = call(
+        &b,
+        "file_write",
+        json!({ "path": inside(&b, "exato.txt"), "content": exact }),
+    )
+    .unwrap();
     assert_eq!(ok["bytes_written"], MAX_FILE_BYTES as u64);
 }
 
@@ -395,7 +512,11 @@ fn negotiated_limit_lower_than_local_wins() {
     assert_eq!(value["truncated"], true);
 
     assert_eq!(
-        code(call(&b, "file_write", json!({ "path": inside(&b, "w.txt"), "content": "12345678901" }))),
+        code(call(
+            &b,
+            "file_write",
+            json!({ "path": inside(&b, "w.txt"), "content": "12345678901" })
+        )),
         ErrorCode::TooLarge
     );
 }
@@ -409,7 +530,12 @@ fn audit_log_keeps_tool_and_never_content() {
     let b = bench();
     // Nome de arquivo CURTO: o defeito do `redact` (ver `log.rs.patch.md`) só
     // atinge caminho de mais de 32 caracteres, e o log local é o mesmo arquivo.
-    call(&b, "file_write", json!({ "path": inside(&b, "s.txt"), "content": "CONTEUDO-SECRETO-XYZ" })).unwrap();
+    call(
+        &b,
+        "file_write",
+        json!({ "path": inside(&b, "s.txt"), "content": "CONTEUDO-SECRETO-XYZ" }),
+    )
+    .unwrap();
     let text = b.log.tail(20).unwrap().join("\n");
     assert!(text.contains("tool=file_write"));
     assert!(!text.contains("CONTEUDO-SECRETO-XYZ"));
@@ -419,8 +545,18 @@ fn audit_log_keeps_tool_and_never_content() {
 fn confirmations_are_asked_only_for_sensitive_actions() {
     // Criar arquivo novo não pergunta; sobrescrever pergunta.
     let b = bench();
-    call(&b, "file_write", json!({ "path": inside(&b, "novo.txt"), "content": "a" })).unwrap();
+    call(
+        &b,
+        "file_write",
+        json!({ "path": inside(&b, "novo.txt"), "content": "a" }),
+    )
+    .unwrap();
     assert!(b.confirmations.seen.lock().unwrap().is_empty());
-    call(&b, "file_write", json!({ "path": inside(&b, "novo.txt"), "content": "b", "mode": "overwrite" })).unwrap();
+    call(
+        &b,
+        "file_write",
+        json!({ "path": inside(&b, "novo.txt"), "content": "b", "mode": "overwrite" }),
+    )
+    .unwrap();
     assert_eq!(b.confirmations.seen.lock().unwrap().len(), 1);
 }

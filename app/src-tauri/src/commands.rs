@@ -81,10 +81,16 @@ pub fn set_server_url(app: AppHandle, url: String) -> Result<Value, String> {
 pub fn submit_pairing_code(app: AppHandle, code: String) -> Result<Value, String> {
     let cliente = {
         let estado = app.state::<AppState>();
-        estado.client.lock().unwrap_or_else(|p| p.into_inner()).clone()
+        estado
+            .client
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone()
     };
     let cliente = cliente.ok_or_else(|| "defina o endereço do servidor primeiro".to_string())?;
-    cliente.submit_pairing_code(&code).map_err(|e| e.to_string())?;
+    cliente
+        .submit_pairing_code(&code)
+        .map_err(|e| e.to_string())?;
     Ok(app.state::<AppState>().snapshot())
 }
 
@@ -98,7 +104,12 @@ pub fn set_paused(app: AppHandle, paused: bool) -> Result<Value, String> {
         conf.paused = paused;
     }
     estado.save_config()?;
-    if let Some(cliente) = estado.client.lock().unwrap_or_else(|p| p.into_inner()).clone() {
+    if let Some(cliente) = estado
+        .client
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .clone()
+    {
         cliente.notify_pause_changed();
     }
     crate::tray::rebuild(&app)?;

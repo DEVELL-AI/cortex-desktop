@@ -182,8 +182,10 @@ mod tests {
     #[test]
     fn save_overwrites_previous_token() {
         let v = MemoryVault::new();
-        v.save(&StoredToken::new("a.example", SecretString::new("a"))).unwrap();
-        v.save(&StoredToken::new("a.example", SecretString::new("b"))).unwrap();
+        v.save(&StoredToken::new("a.example", SecretString::new("a")))
+            .unwrap();
+        v.save(&StoredToken::new("a.example", SecretString::new("b")))
+            .unwrap();
         assert_eq!(v.load().unwrap().unwrap().token().expose(), "b");
     }
 
@@ -222,7 +224,13 @@ mod tests {
 
     #[test]
     fn corrupt_storage_is_an_error() {
-        assert_eq!(StoredToken::from_storage("").err(), Some(VaultError::Corrupt));
-        assert_eq!(StoredToken::from_storage("host\n").err(), Some(VaultError::Corrupt));
+        assert_eq!(
+            StoredToken::from_storage("").err(),
+            Some(VaultError::Corrupt)
+        );
+        assert_eq!(
+            StoredToken::from_storage("host\n").err(),
+            Some(VaultError::Corrupt)
+        );
     }
 }

@@ -68,15 +68,30 @@ mod tests {
 
     #[test]
     fn rejects_ambiguous_symbols() {
-        assert_eq!(normalize_code("ABCD-2I45"), Err(PairingError::InvalidChar('I')));
-        assert_eq!(normalize_code("ABCD-2O45"), Err(PairingError::InvalidChar('O')));
-        assert_eq!(normalize_code("ABCD-2045"), Err(PairingError::InvalidChar('0')));
-        assert_eq!(normalize_code("ABCD-2145"), Err(PairingError::InvalidChar('1')));
+        assert_eq!(
+            normalize_code("ABCD-2I45"),
+            Err(PairingError::InvalidChar('I'))
+        );
+        assert_eq!(
+            normalize_code("ABCD-2O45"),
+            Err(PairingError::InvalidChar('O'))
+        );
+        assert_eq!(
+            normalize_code("ABCD-2045"),
+            Err(PairingError::InvalidChar('0'))
+        );
+        assert_eq!(
+            normalize_code("ABCD-2145"),
+            Err(PairingError::InvalidChar('1'))
+        );
     }
 
     #[test]
     fn rejects_punctuation_and_non_ascii() {
-        assert_eq!(normalize_code("ABCD-23@5"), Err(PairingError::InvalidChar('@')));
+        assert_eq!(
+            normalize_code("ABCD-23@5"),
+            Err(PairingError::InvalidChar('@'))
+        );
         assert!(normalize_code("ABCD-23Ç5").is_err());
     }
 }

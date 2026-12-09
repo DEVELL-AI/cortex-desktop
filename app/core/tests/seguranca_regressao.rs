@@ -26,8 +26,8 @@ use std::sync::{Arc, RwLock};
 
 use cortex_desktop_core::apps::{AllowedApps, AppController, FakeApps};
 use cortex_desktop_core::config::{validate_server_url, AppConfig, ConfigError};
-use cortex_desktop_core::handlers::{Confirmer, ConfirmRequest, Dispatcher, DispatcherOptions};
-use cortex_desktop_core::log::{redact_target, LocalLog, Level};
+use cortex_desktop_core::handlers::{ConfirmRequest, Confirmer, Dispatcher, DispatcherOptions};
+use cortex_desktop_core::log::{redact_target, Level, LocalLog};
 use cortex_desktop_core::pause::PauseState;
 use cortex_desktop_core::permissions::{
     path_looks_sensitive, Access, FolderPermissions, PermissionError,
@@ -193,8 +193,11 @@ fn regression_a3_log_line_cannot_be_reordered_or_forged() {
     let log = LocalLog::new(dir.path().join("local.log"), 100_000, 1);
 
     // `target` com marca de direção: na tela o nome pareceria outro arquivo.
-    log.append_field(Level::Info, "target=/tmp/relatorio\u{202E}txt.exe result=ok")
-        .unwrap();
+    log.append_field(
+        Level::Info,
+        "target=/tmp/relatorio\u{202E}txt.exe result=ok",
+    )
+    .unwrap();
     // `requester` com controle e quebra de linha: tentativa de forjar uma linha.
     log.append_field(
         Level::Warn,
@@ -249,7 +252,11 @@ fn dispatcher_bench() -> (Dispatcher, PathBuf, TempDir) {
     let mut allowed = AllowedApps::new();
     allowed.add("Notes");
     let controller: Arc<dyn AppController> = apps;
-    let log = Arc::new(LocalLog::new(log_dir.path().join("local.log"), 1_000_000, 1));
+    let log = Arc::new(LocalLog::new(
+        log_dir.path().join("local.log"),
+        1_000_000,
+        1,
+    ));
     let dispatcher = Dispatcher::new(
         Arc::new(RwLock::new(perms)),
         Arc::new(RwLock::new(allowed)),
@@ -280,7 +287,10 @@ fn regression_m7_write_before_pause_is_reported_as_applied() {
     assert!(alvo.exists(), "a escrita devia ter acontecido");
     // A resposta do despachante é a de sucesso, não a de cancelamento.
     let frame = report.response_frame(&req.id);
-    assert!(frame.contains("\"ok\":true"), "resposta não pode ser de erro: {frame}");
+    assert!(
+        frame.contains("\"ok\":true"),
+        "resposta não pode ser de erro: {frame}"
+    );
     assert!(!frame.contains("cancelled"));
 
     // E a decisão pura que o cliente usa depois confirma a regra.
@@ -330,5 +340,8 @@ fn regression_a3_protocol_rejects_tool_name_with_odd_chars() {
         "payload": { "tool": "file_read\u{202E}", "params": {} }
     })
     .to_string();
-    assert!(matches!(parse_inbound(&frame), Err(ParseError::BadPayload(_))));
+    assert!(matches!(
+        parse_inbound(&frame),
+        Err(ParseError::BadPayload(_))
+    ));
 }

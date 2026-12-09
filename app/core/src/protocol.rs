@@ -159,7 +159,10 @@ impl Limits {
             max_frame_bytes: self.max_frame_bytes.min(server.max_frame_bytes).max(1),
             max_file_bytes: self.max_file_bytes.min(server.max_file_bytes).max(1),
             max_list_entries: self.max_list_entries.min(server.max_list_entries).max(1),
-            max_timeout_ms: self.max_timeout_ms.min(server.max_timeout_ms).max(MIN_TIMEOUT_MS),
+            max_timeout_ms: self
+                .max_timeout_ms
+                .min(server.max_timeout_ms)
+                .max(MIN_TIMEOUT_MS),
         }
     }
 }
@@ -203,8 +206,12 @@ pub fn current_os() -> &'static str {
 pub enum Inbound {
     Welcome(Welcome),
     Request(IncomingRequest),
-    Cancel { target_id: String },
-    Ping { id: String },
+    Cancel {
+        target_id: String,
+    },
+    Ping {
+        id: String,
+    },
     Revoked,
     Error(ServerError),
     /// Tipo desconhecido: ignorado por compatibilidade com versões menores.
@@ -333,7 +340,8 @@ pub fn parse_inbound(text: &str) -> Result<Inbound, ParseError> {
 }
 
 fn parse_welcome(p: &Value) -> Result<Welcome, ParseError> {
-    let device_id = str_field(p, "device_id").ok_or(ParseError::BadPayload("welcome sem device_id"))?;
+    let device_id =
+        str_field(p, "device_id").ok_or(ParseError::BadPayload("welcome sem device_id"))?;
     let session_id =
         str_field(p, "session_id").ok_or(ParseError::BadPayload("welcome sem session_id"))?;
     if !valid_id(&device_id) || !valid_id(&session_id) {
@@ -344,8 +352,11 @@ fn parse_welcome(p: &Value) -> Result<Welcome, ParseError> {
     if !(5..=120).contains(&heartbeat) {
         return Err(ParseError::BadPayload("heartbeat fora de 5 a 120 s"));
     }
-    let lim = p.get("limits").ok_or(ParseError::BadPayload("welcome sem limits"))?;
-    let get = |key: &'static str| u64_field(lim, key).ok_or(ParseError::BadPayload("limits incompleto"));
+    let lim = p
+        .get("limits")
+        .ok_or(ParseError::BadPayload("welcome sem limits"))?;
+    let get =
+        |key: &'static str| u64_field(lim, key).ok_or(ParseError::BadPayload("limits incompleto"));
     let server = Limits {
         max_frame_bytes: get("max_frame_bytes")? as usize,
         max_file_bytes: get("max_file_bytes")? as usize,
@@ -640,8 +651,15 @@ mod tests {
 
     #[test]
     fn request_needs_object_params() {
-        let text = frame("request", "req-0003", json!({ "tool": "app_list", "params": [] }));
-        assert!(matches!(parse_inbound(&text), Err(ParseError::BadPayload(_))));
+        let text = frame(
+            "request",
+            "req-0003",
+            json!({ "tool": "app_list", "params": [] }),
+        );
+        assert!(matches!(
+            parse_inbound(&text),
+            Err(ParseError::BadPayload(_))
+        ));
     }
 
     #[test]
@@ -670,11 +688,19 @@ mod tests {
     fn parses_ping_cancel_revoked_and_error() {
         assert_eq!(
             parse_inbound(&frame("ping", "ping-0001", json!({}))),
-            Ok(Inbound::Ping { id: "ping-0001".into() })
+            Ok(Inbound::Ping {
+                id: "ping-0001".into()
+            })
         );
         assert_eq!(
-            parse_inbound(&frame("cancel", "cncl-0001", json!({ "target_id": "req-0001" }))),
-            Ok(Inbound::Cancel { target_id: "req-0001".into() })
+            parse_inbound(&frame(
+                "cancel",
+                "cncl-0001",
+                json!({ "target_id": "req-0001" })
+            )),
+            Ok(Inbound::Cancel {
+                target_id: "req-0001".into()
+            })
         );
         assert_eq!(
             parse_inbound(&frame("revoked", "revk-0001", json!({}))),
@@ -713,7 +739,11 @@ mod tests {
     #[test]
     fn welcome_clamps_limits_to_local_ceiling() {
         // O servidor anuncia 10 MiB: o app continua em 1 MiB.
-        let text = frame("welcome", "welc-0001", welcome_payload(Some(TOKEN), 10 * 1024 * 1024));
+        let text = frame(
+            "welcome",
+            "welc-0001",
+            welcome_payload(Some(TOKEN), 10 * 1024 * 1024),
+        );
         match parse_inbound(&text).unwrap() {
             Inbound::Welcome(w) => {
                 assert_eq!(w.limits.max_file_bytes, MAX_FILE_BYTES);
@@ -739,7 +769,10 @@ mod tests {
     #[test]
     fn welcome_rejects_bad_token_and_heartbeat() {
         let bad_token = frame("welcome", "welc-0003", welcome_payload(Some("curto"), 1000));
-        assert!(matches!(parse_inbound(&bad_token), Err(ParseError::BadPayload(_))));
+        assert!(matches!(
+            parse_inbound(&bad_token),
+            Err(ParseError::BadPayload(_))
+        ));
         let mut p = welcome_payload(None, 1000);
         p["heartbeat_interval_s"] = json!(1);
         assert!(matches!(
@@ -760,7 +793,8 @@ mod tests {
     #[test]
     fn hello_with_pairing_code_matches_schema_shape() {
         let auth = Auth::PairingCode(SecretString::new("ABCD-2345"));
-        let v: Value = serde_json::from_str(&hello_frame("hell-0001", &auth, &device(), false)).unwrap();
+        let v: Value =
+            serde_json::from_str(&hello_frame("hell-0001", &auth, &device(), false)).unwrap();
         assert_eq!(v["v"], 1);
         assert_eq!(v["type"], "hello");
         assert_eq!(v["payload"]["auth"]["method"], "pairing_code");
@@ -772,7 +806,8 @@ mod tests {
     #[test]
     fn hello_with_token_uses_token_method() {
         let auth = Auth::Token(SecretString::new(TOKEN));
-        let v: Value = serde_json::from_str(&hello_frame("hell-0002", &auth, &device(), true)).unwrap();
+        let v: Value =
+            serde_json::from_str(&hello_frame("hell-0002", &auth, &device(), true)).unwrap();
         assert_eq!(v["payload"]["auth"]["method"], "token");
         assert_eq!(v["payload"]["auth"]["token"], TOKEN);
         assert_eq!(v["payload"]["paused"], true);
@@ -780,13 +815,19 @@ mod tests {
 
     #[test]
     fn response_frames_have_expected_shape() {
-        let ok: Value = serde_json::from_str(&response_ok("req-0001", Tool::AppList, json!({ "installed": [], "running": [] }))).unwrap();
+        let ok: Value = serde_json::from_str(&response_ok(
+            "req-0001",
+            Tool::AppList,
+            json!({ "installed": [], "running": [] }),
+        ))
+        .unwrap();
         assert_eq!(ok["id"], "req-0001");
         assert_eq!(ok["payload"]["ok"], true);
         assert_eq!(ok["payload"]["tool"], "app_list");
 
         let err = ToolError::new(ErrorCode::Paused, "pausado");
-        let bad: Value = serde_json::from_str(&response_err("req-0002", Some(Tool::FileRead), &err)).unwrap();
+        let bad: Value =
+            serde_json::from_str(&response_err("req-0002", Some(Tool::FileRead), &err)).unwrap();
         assert_eq!(bad["payload"]["ok"], false);
         assert_eq!(bad["payload"]["error"]["code"], "paused");
         assert_eq!(bad["payload"]["tool"], "file_read");
@@ -797,12 +838,26 @@ mod tests {
 
     #[test]
     fn action_log_has_no_content_and_needs_known_tool() {
-        let line = event_action_log("req-0001", Some(Tool::FileWrite), Some("Cortex"), Some("/a/b.txt"), None).unwrap();
+        let line = event_action_log(
+            "req-0001",
+            Some(Tool::FileWrite),
+            Some("Cortex"),
+            Some("/a/b.txt"),
+            None,
+        )
+        .unwrap();
         let v: Value = serde_json::from_str(&line).unwrap();
         assert_eq!(v["payload"]["name"], "action_log");
         assert_eq!(v["payload"]["outcome"], "ok");
         assert!(v["payload"].get("error_code").is_none());
-        let line = event_action_log("req-0002", Some(Tool::FileRead), None, None, Some(ErrorCode::Paused)).unwrap();
+        let line = event_action_log(
+            "req-0002",
+            Some(Tool::FileRead),
+            None,
+            None,
+            Some(ErrorCode::Paused),
+        )
+        .unwrap();
         let v: Value = serde_json::from_str(&line).unwrap();
         assert_eq!(v["payload"]["outcome"], "error");
         assert_eq!(v["payload"]["error_code"], "paused");

@@ -159,8 +159,16 @@ pub fn confirm_line(language: Language, action: ConfirmAction) -> &'static str {
 /// Corpo completo da caixa de confirmação (ação, alvo e quem pediu).
 pub fn confirm_body(language: Language, request: &ConfirmRequest) -> String {
     let t = texts(language);
-    let mut texto = format!("{}\n\n{}", confirm_line(language, request.action), request.target);
-    if let Some(quem) = request.requester.as_deref().filter(|s| !s.trim().is_empty()) {
+    let mut texto = format!(
+        "{}\n\n{}",
+        confirm_line(language, request.action),
+        request.target
+    );
+    if let Some(quem) = request
+        .requester
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+    {
         texto.push_str(&format!("\n\n{}: {quem}", t.confirm_requester));
     }
     texto
@@ -282,7 +290,8 @@ mod tests {
     fn interface_texts_are_never_vietnamese() {
         let vietnamita = ['ă', 'â', 'đ', 'ê', 'ô', 'ơ', 'ư', 'ạ', 'ế', 'ộ', 'ầ', 'ệ'];
         for idioma in [Language::PtBr, Language::En] {
-            let mut textos: Vec<String> = todas(texts(idioma)).iter().map(|s| s.to_string()).collect();
+            let mut textos: Vec<String> =
+                todas(texts(idioma)).iter().map(|s| s.to_string()).collect();
             textos.push(format!("{:?}", todos_os_estados()));
             for texto in textos {
                 let minusculo = texto.to_lowercase();

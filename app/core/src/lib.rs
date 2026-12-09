@@ -7,8 +7,8 @@
 
 pub mod apps;
 pub mod backoff;
-pub mod client_state_machine;
 pub mod client;
+pub mod client_state_machine;
 pub mod config;
 pub mod handlers;
 pub mod log;

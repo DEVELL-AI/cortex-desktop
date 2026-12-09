@@ -14,7 +14,11 @@ pub struct Backoff {
 
 impl Backoff {
     pub fn new(base: Duration, max: Duration) -> Self {
-        Self { base, max: max.max(base), attempt: 0 }
+        Self {
+            base,
+            max: max.max(base),
+            attempt: 0,
+        }
     }
 
     /// Padrão do app: 1 s, dobrando até 60 s.
@@ -25,7 +29,11 @@ impl Backoff {
     /// Próxima espera. Vale entre metade e o total do degrau atual
     /// (`jitter` 0.0 dá a metade, 1.0 dá o total) e nunca passa do máximo.
     pub fn next_delay(&mut self, jitter: f64) -> Duration {
-        let jitter = if jitter.is_finite() { jitter.clamp(0.0, 1.0) } else { 1.0 };
+        let jitter = if jitter.is_finite() {
+            jitter.clamp(0.0, 1.0)
+        } else {
+            1.0
+        };
         let shift = self.attempt.min(20);
         self.attempt = self.attempt.saturating_add(1);
         let step = self

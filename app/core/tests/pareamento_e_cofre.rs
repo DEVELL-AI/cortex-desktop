@@ -46,11 +46,26 @@ fn pairing_code_is_normalized_for_typing_errors() {
 
 #[test]
 fn pairing_code_rejects_ambiguous_symbols_and_wrong_length() {
-    assert_eq!(normalize_code("ABCD-2I45"), Err(PairingError::InvalidChar('I')));
-    assert_eq!(normalize_code("ABCD-2O45"), Err(PairingError::InvalidChar('O')));
-    assert_eq!(normalize_code("ABCD-2045"), Err(PairingError::InvalidChar('0')));
-    assert_eq!(normalize_code("ABCD-2145"), Err(PairingError::InvalidChar('1')));
-    assert_eq!(normalize_code("ABCD-23@5"), Err(PairingError::InvalidChar('@')));
+    assert_eq!(
+        normalize_code("ABCD-2I45"),
+        Err(PairingError::InvalidChar('I'))
+    );
+    assert_eq!(
+        normalize_code("ABCD-2O45"),
+        Err(PairingError::InvalidChar('O'))
+    );
+    assert_eq!(
+        normalize_code("ABCD-2045"),
+        Err(PairingError::InvalidChar('0'))
+    );
+    assert_eq!(
+        normalize_code("ABCD-2145"),
+        Err(PairingError::InvalidChar('1'))
+    );
+    assert_eq!(
+        normalize_code("ABCD-23@5"),
+        Err(PairingError::InvalidChar('@'))
+    );
     assert_eq!(normalize_code("ABC-123"), Err(PairingError::WrongLength));
     assert_eq!(normalize_code("ABCD-23456"), Err(PairingError::WrongLength));
     assert_eq!(normalize_code(""), Err(PairingError::WrongLength));
@@ -66,7 +81,10 @@ fn pairing_code_rejects_ambiguous_symbols_and_wrong_length() {
 fn vault_stores_reads_and_deletes_the_token() {
     let vault = MemoryVault::new();
     assert_eq!(vault.load().unwrap(), None);
-    let primeiro = StoredToken::new("cortex.exemplo.com", SecretString::new("token-do-dispositivo"));
+    let primeiro = StoredToken::new(
+        "cortex.exemplo.com",
+        SecretString::new("token-do-dispositivo"),
+    );
     vault.save(&primeiro).unwrap();
     assert_eq!(
         vault.load().unwrap().unwrap().token().expose(),
@@ -75,7 +93,10 @@ fn vault_stores_reads_and_deletes_the_token() {
     // Gravar de novo troca o token (novo pareamento).
     let novo = StoredToken::new("cortex.exemplo.com", SecretString::new("token-novo"));
     vault.save(&novo).unwrap();
-    assert_eq!(vault.load().unwrap().unwrap().token().expose(), "token-novo");
+    assert_eq!(
+        vault.load().unwrap().unwrap().token().expose(),
+        "token-novo"
+    );
     vault.delete().unwrap();
     assert_eq!(vault.load().unwrap(), None);
     // Apagar duas vezes não é erro.
@@ -100,7 +121,10 @@ fn vault_is_reached_through_a_trait_so_the_system_keychain_can_drop_in() {
     // O core só conhece a trait; o shell Tauri põe Keychain/Credential Manager.
     let vault: Arc<dyn TokenVault> = Arc::new(MemoryVault::new());
     vault
-        .save(&StoredToken::new("cortex.exemplo.com", SecretString::new("abc")))
+        .save(&StoredToken::new(
+            "cortex.exemplo.com",
+            SecretString::new("abc"),
+        ))
         .unwrap();
     assert_eq!(vault.load().unwrap().unwrap().token().expose(), "abc");
 }
@@ -172,7 +196,10 @@ fn rejected_token_clears_the_vault_and_returns_to_pairing() {
 
 #[test]
 fn close_codes_map_to_the_right_pairing_decision() {
-    assert_eq!(classify_close_code(close_code::REVOKED, false), Disposition::ClearTokenAndPair);
+    assert_eq!(
+        classify_close_code(close_code::REVOKED, false),
+        Disposition::ClearTokenAndPair
+    );
     assert_eq!(
         classify_close_code(close_code::AUTH_REFUSED, false),
         Disposition::ClearTokenAndPair
@@ -185,9 +212,15 @@ fn close_codes_map_to_the_right_pairing_decision() {
         classify_close_code(close_code::UNSUPPORTED_VERSION, false),
         Disposition::UpdateRequired
     );
-    assert_eq!(classify_close_code(close_code::REPLACED, false), Disposition::Stop);
+    assert_eq!(
+        classify_close_code(close_code::REPLACED, false),
+        Disposition::Stop
+    );
     // Fechamento normal (1000): reconecta com espera crescente.
-    assert_eq!(classify_close_code(close_code::NORMAL, false), Disposition::Retry);
+    assert_eq!(
+        classify_close_code(close_code::NORMAL, false),
+        Disposition::Retry
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -234,7 +267,13 @@ fn build_client(url: &str) -> Result<Arc<Client>, ClientError> {
     };
     let sink: StatusSink = Arc::new(|_| {});
     let vault: Arc<dyn TokenVault> = Arc::new(MemoryVault::new());
-    Client::new(ClientSettings::new(url, device), vault, dispatcher, pause, sink)
+    Client::new(
+        ClientSettings::new(url, device),
+        vault,
+        dispatcher,
+        pause,
+        sink,
+    )
 }
 
 #[test]

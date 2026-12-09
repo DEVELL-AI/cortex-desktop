@@ -101,7 +101,9 @@ pub fn server_host(url: &Url) -> Option<String> {
 
 /// Host canônico a partir de uma URL em texto (atalho para `server_host`).
 pub fn server_host_of(url: &str) -> Option<String> {
-    Url::parse(url.trim()).ok().and_then(|parsed| server_host(&parsed))
+    Url::parse(url.trim())
+        .ok()
+        .and_then(|parsed| server_host(&parsed))
 }
 
 /// Diz se um IP é de rede privada, loopback, link-local ou de uso especial.
@@ -346,7 +348,10 @@ mod tests {
         // é o domínio, não o loopback, então continua recusado.
         assert!(validate_server_url("ws://127.0.0.1.evil.com/desktop").is_err());
         assert!(validate_server_url("ws://127.0.0.1@evil.com/desktop").is_err());
-        assert!(validate_server_url("ws://127.0.0.1/desktop").is_err(), "sem porta explícita");
+        assert!(
+            validate_server_url("ws://127.0.0.1/desktop").is_err(),
+            "sem porta explícita"
+        );
         if cfg!(debug_assertions) {
             assert!(validate_server_url("ws://127.0.0.1:8787/desktop").is_ok());
         } else {
@@ -374,8 +379,19 @@ mod tests {
 
     #[test]
     fn private_ip_classification_covers_the_dangerous_ranges() {
-        for ip in ["10.1.2.3", "192.168.0.1", "169.254.169.254", "127.0.0.1", "0.0.0.0",
-                   "100.64.0.1", "224.0.0.1", "::1", "fd00::1", "fe80::1", "::ffff:10.0.0.1"] {
+        for ip in [
+            "10.1.2.3",
+            "192.168.0.1",
+            "169.254.169.254",
+            "127.0.0.1",
+            "0.0.0.0",
+            "100.64.0.1",
+            "224.0.0.1",
+            "::1",
+            "fd00::1",
+            "fe80::1",
+            "::ffff:10.0.0.1",
+        ] {
             let parsed: IpAddr = ip.parse().unwrap();
             assert!(is_private_or_local(parsed), "{ip} devia ser local");
         }

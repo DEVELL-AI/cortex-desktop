@@ -28,7 +28,9 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use url::Url;
 
-use crate::apps::{normalize_app_name, valid_app_name, AllowedApps, AppController, AppError, MAX_APPS_LISTED};
+use crate::apps::{
+    normalize_app_name, valid_app_name, AllowedApps, AppController, AppError, MAX_APPS_LISTED,
+};
 use crate::log::{Level, LocalLog};
 use crate::pause::PauseState;
 use crate::permissions::{Access, FolderPermissions, PermissionError};
@@ -243,8 +245,12 @@ struct FileListParams {
 }
 
 fn parse_params<T: DeserializeOwned>(params: &Value) -> Result<T, ToolError> {
-    serde_json::from_value(params.clone())
-        .map_err(|_| ToolError::new(ErrorCode::InvalidParams, "parâmetros inválidos para esta ferramenta"))
+    serde_json::from_value(params.clone()).map_err(|_| {
+        ToolError::new(
+            ErrorCode::InvalidParams,
+            "parâmetros inválidos para esta ferramenta",
+        )
+    })
 }
 
 fn invalid(message: &str) -> ToolError {
@@ -273,7 +279,9 @@ fn map_io(error: &io::Error) -> ToolError {
     match error.kind() {
         io::ErrorKind::NotFound => ToolError::new(ErrorCode::NotFound, "não encontrado"),
         io::ErrorKind::PermissionDenied => denied("o sistema negou o acesso"),
-        io::ErrorKind::AlreadyExists => ToolError::new(ErrorCode::AlreadyExists, "o arquivo já existe"),
+        io::ErrorKind::AlreadyExists => {
+            ToolError::new(ErrorCode::AlreadyExists, "o arquivo já existe")
+        }
         _ => ToolError::new(ErrorCode::Internal, "falha de leitura ou gravação"),
     }
 }
@@ -303,7 +311,12 @@ pub fn windows_path_forbidden(path: &str) -> bool {
         if component.ends_with(' ') || component.ends_with('.') {
             return true;
         }
-        let stem = component.split('.').next().unwrap_or("").trim().to_uppercase();
+        let stem = component
+            .split('.')
+            .next()
+            .unwrap_or("")
+            .trim()
+            .to_uppercase();
         let is_numbered = (stem.starts_with("COM") || stem.starts_with("LPT"))
             && stem.len() == 4
             && matches!(stem.as_bytes()[3], b'1'..=b'9');
@@ -318,19 +331,56 @@ pub fn windows_path_forbidden(path: &str) -> bool {
 /// `kind=path` nunca abre estas.
 pub fn dangerous_extension(path: &Path) -> bool {
     const DANGEROUS: &[&str] = &[
-        "exe", "com", "bat", "cmd", "msi", "msp", "ps1", "psm1", "vbs", "vbe", "js", "jse", "wsf",
-        "wsh", "scr", "lnk", "url", "hta", "reg", "dll", "jar", "app", "command", "sh", "pkg",
-        "dmg", "workflow", "scpt", "scptd", "action", "terminal", "webloc", "inetloc", "pif",
-        "cpl", "msc", "appref-ms", "chm",
+        "exe",
+        "com",
+        "bat",
+        "cmd",
+        "msi",
+        "msp",
+        "ps1",
+        "psm1",
+        "vbs",
+        "vbe",
+        "js",
+        "jse",
+        "wsf",
+        "wsh",
+        "scr",
+        "lnk",
+        "url",
+        "hta",
+        "reg",
+        "dll",
+        "jar",
+        "app",
+        "command",
+        "sh",
+        "pkg",
+        "dmg",
+        "workflow",
+        "scpt",
+        "scptd",
+        "action",
+        "terminal",
+        "webloc",
+        "inetloc",
+        "pif",
+        "cpl",
+        "msc",
+        "appref-ms",
+        "chm",
     ];
     let has_bad_ext = path
         .extension()
         .map(|e| DANGEROUS.contains(&e.to_string_lossy().to_lowercase().as_str()))
         .unwrap_or(false);
     // Pacote `.app` em qualquer nível do caminho.
-    let inside_app_bundle = path
-        .components()
-        .any(|c| c.as_os_str().to_string_lossy().to_lowercase().ends_with(".app"));
+    let inside_app_bundle = path.components().any(|c| {
+        c.as_os_str()
+            .to_string_lossy()
+            .to_lowercase()
+            .ends_with(".app")
+    });
     has_bad_ext || inside_app_bundle
 }
 
@@ -375,7 +425,11 @@ impl Dispatcher {
         let mut target: Option<String> = None;
         let outcome = self.run(tool, req, &mut target);
         self.audit(req, &target, &outcome);
-        ToolReport { tool, target, outcome }
+        ToolReport {
+            tool,
+            target,
+            outcome,
+        }
     }
 
     /// Registra no log local um request que terminou fora do despachante
@@ -422,9 +476,15 @@ impl Dispatcher {
         let _ = self.log.append(level, &line);
     }
 
-    fn run(&self, tool: Option<Tool>, req: &IncomingRequest, target: &mut Option<String>) -> ToolResult {
+    fn run(
+        &self,
+        tool: Option<Tool>,
+        req: &IncomingRequest,
+        target: &mut Option<String>,
+    ) -> ToolResult {
         self.ensure_active()?;
-        let tool = tool.ok_or_else(|| ToolError::new(ErrorCode::UnsupportedTool, "ferramenta desconhecida"))?;
+        let tool = tool
+            .ok_or_else(|| ToolError::new(ErrorCode::UnsupportedTool, "ferramenta desconhecida"))?;
         match tool {
             Tool::AppList => self.app_list(parse_params(&req.params)?),
             Tool::AppOpen => self.app_open(req, parse_params(&req.params)?, target),
@@ -455,7 +515,10 @@ impl Dispatcher {
         if self.confirmer.confirm(&request) {
             Ok(())
         } else {
-            Err(ToolError::new(ErrorCode::UserDeclined, "o usuário não confirmou a ação"))
+            Err(ToolError::new(
+                ErrorCode::UserDeclined,
+                "o usuário não confirmou a ação",
+            ))
         }
     }
 
@@ -477,7 +540,9 @@ impl Dispatcher {
     fn resolve(&self, path: &str, access: Access) -> Result<PathBuf, ToolError> {
         self.check_path_text(path)?;
         let perms = self.perms.read().unwrap_or_else(|p| p.into_inner());
-        perms.resolve(Path::new(path), access).map_err(map_permission)
+        perms
+            .resolve(Path::new(path), access)
+            .map_err(map_permission)
     }
 
     /// Segunda checagem depois de abrir ou criar (TOCTOU): o caminho real não pode ter mudado.
@@ -515,7 +580,9 @@ impl Dispatcher {
         }
         let size = opened.len();
         let mut buffer: Vec<u8> = Vec::new();
-        file.take(max).read_to_end(&mut buffer).map_err(|e| map_io(&e))?;
+        file.take(max)
+            .read_to_end(&mut buffer)
+            .map_err(|e| map_io(&e))?;
         let truncated = size > buffer.len() as u64;
 
         let content = match p.encoding {
@@ -529,8 +596,9 @@ impl Dispatcher {
                         // O corte caiu no meio de um caractere: descarta só a ponta.
                         let mut bytes = error.into_bytes();
                         bytes.truncate(valid);
-                        String::from_utf8(bytes)
-                            .map_err(|_| ToolError::new(ErrorCode::Internal, "falha ao decodificar"))?
+                        String::from_utf8(bytes).map_err(|_| {
+                            ToolError::new(ErrorCode::Internal, "falha ao decodificar")
+                        })?
                     } else {
                         return Err(invalid("o arquivo não é UTF-8; use encoding base64"));
                     }
@@ -553,8 +621,18 @@ impl Dispatcher {
         Ok(result)
     }
 
-    fn file_write(&self, req: &IncomingRequest, p: FileWriteParams, target: &mut Option<String>) -> ToolResult {
-        let FileWriteParams { path, content, encoding, mode } = p;
+    fn file_write(
+        &self,
+        req: &IncomingRequest,
+        p: FileWriteParams,
+        target: &mut Option<String>,
+    ) -> ToolResult {
+        let FileWriteParams {
+            path,
+            content,
+            encoding,
+            mode,
+        } = p;
         *target = Some(path.clone());
         let limits = self.limits();
         let bytes = match encoding {
@@ -564,7 +642,10 @@ impl Dispatcher {
                 .map_err(|_| invalid("conteúdo base64 inválido"))?,
         };
         if bytes.len() > limits.max_file_bytes {
-            return Err(ToolError::new(ErrorCode::TooLarge, "conteúdo acima do limite de 1 MiB"));
+            return Err(ToolError::new(
+                ErrorCode::TooLarge,
+                "conteúdo acima do limite de 1 MiB",
+            ));
         }
         let real = self.resolve(&path, Access::Write)?;
         let existing = match fs::symlink_metadata(&real) {
@@ -584,7 +665,10 @@ impl Dispatcher {
         match mode {
             WriteMode::Create => {
                 if existing.is_some() {
-                    return Err(ToolError::new(ErrorCode::AlreadyExists, "o arquivo já existe"));
+                    return Err(ToolError::new(
+                        ErrorCode::AlreadyExists,
+                        "o arquivo já existe",
+                    ));
                 }
                 self.write_new(&path, &real, &bytes)?;
             }
@@ -688,7 +772,10 @@ impl Dispatcher {
         let real = self.resolve(&p.path, Access::Read)?;
         let meta = fs::symlink_metadata(&real).map_err(|e| map_io(&e))?;
         if !meta.is_dir() {
-            return Err(ToolError::new(ErrorCode::NotADirectory, "o caminho não é uma pasta"));
+            return Err(ToolError::new(
+                ErrorCode::NotADirectory,
+                "o caminho não é uma pasta",
+            ));
         }
         let mut rows: Vec<(String, &'static str, Option<u64>, Option<String>)> = Vec::new();
         let mut truncated = false;
@@ -698,7 +785,9 @@ impl Dispatcher {
                 truncated = true;
                 break;
             }
-            let Ok(kind) = entry.file_type() else { continue };
+            let Ok(kind) = entry.file_type() else {
+                continue;
+            };
             let label = if kind.is_symlink() {
                 "symlink"
             } else if kind.is_dir() {
@@ -709,7 +798,11 @@ impl Dispatcher {
                 "other"
             };
             let metadata = entry.metadata().ok();
-            let size = if label == "file" { metadata.as_ref().map(|m| m.len()) } else { None };
+            let size = if label == "file" {
+                metadata.as_ref().map(|m| m.len())
+            } else {
+                None
+            };
             let modified = metadata
                 .as_ref()
                 .and_then(|m| m.modified().ok())
@@ -787,12 +880,16 @@ impl Dispatcher {
         let installed = if p.scope == ListScope::Running {
             Vec::new()
         } else {
-            self.controller.list_installed().map_err(|e| self.map_app_error(e))?
+            self.controller
+                .list_installed()
+                .map_err(|e| self.map_app_error(e))?
         };
         let running = if p.scope == ListScope::Installed {
             Vec::new()
         } else {
-            self.controller.list_running().map_err(|e| self.map_app_error(e))?
+            self.controller
+                .list_running()
+                .map_err(|e| self.map_app_error(e))?
         };
         let allowed = self.allowed_apps.read().unwrap_or_else(|p| p.into_inner());
         let installed_json: Vec<Value> = installed
@@ -814,7 +911,12 @@ impl Dispatcher {
         Ok(json!({ "installed": installed_json, "running": running_json }))
     }
 
-    fn app_open(&self, req: &IncomingRequest, p: AppOpenParams, target: &mut Option<String>) -> ToolResult {
+    fn app_open(
+        &self,
+        req: &IncomingRequest,
+        p: AppOpenParams,
+        target: &mut Option<String>,
+    ) -> ToolResult {
         match p.kind {
             OpenKind::Name => {
                 if !valid_app_name(&p.target) {
@@ -835,10 +937,14 @@ impl Dispatcher {
                 {
                     return Err(ToolError::new(ErrorCode::NotFound, "app não encontrado"));
                 }
-                self.controller.open_app(&p.target).map_err(|e| self.map_app_error(e))?;
+                self.controller
+                    .open_app(&p.target)
+                    .map_err(|e| self.map_app_error(e))?;
                 let name = p.target.clone();
                 let verified = self.wait_until(self.options.open_wait, || self.is_running(&name));
-                Ok(json!({ "opened": true, "verified": verified, "name": truncate_chars(&p.target, 256) }))
+                Ok(
+                    json!({ "opened": true, "verified": verified, "name": truncate_chars(&p.target, 256) }),
+                )
             }
             OpenKind::Url => {
                 if p.target.len() > 2048 {
@@ -846,13 +952,23 @@ impl Dispatcher {
                 }
                 let url = Url::parse(&p.target).map_err(|_| invalid("URL inválida"))?;
                 let scheme_ok = matches!(url.scheme(), "http" | "https");
-                if !scheme_ok || url.host_str().is_none() || !url.username().is_empty() || url.password().is_some() {
+                if !scheme_ok
+                    || url.host_str().is_none()
+                    || !url.username().is_empty()
+                    || url.password().is_some()
+                {
                     return Err(invalid("só http e https, sem usuário e senha na URL"));
                 }
-                *target = Some(format!("{}://{}", url.scheme(), url.host_str().unwrap_or("")));
+                *target = Some(format!(
+                    "{}://{}",
+                    url.scheme(),
+                    url.host_str().unwrap_or("")
+                ));
                 self.confirm(ConfirmAction::OpenUrl, url.as_str(), req)?;
                 self.ensure_active()?;
-                self.controller.open_url(url.as_str()).map_err(|e| self.map_app_error(e))?;
+                self.controller
+                    .open_url(url.as_str())
+                    .map_err(|e| self.map_app_error(e))?;
                 // Sem como saber se o navegador abriu a página.
                 Ok(json!({ "opened": true, "verified": false }))
             }
@@ -860,7 +976,9 @@ impl Dispatcher {
                 *target = Some(p.target.clone());
                 let real = self.resolve(&p.target, Access::Read)?;
                 if dangerous_extension(&real) {
-                    return Err(denied("tipo de arquivo que executa código não pode ser aberto"));
+                    return Err(denied(
+                        "tipo de arquivo que executa código não pode ser aberto",
+                    ));
                 }
                 // M-4: caminho com cara de segredo (`.ssh`, `keys`, `chave.pem`)
                 // não é aberto no app padrão, que mostraria o conteúdo na tela.
@@ -876,7 +994,9 @@ impl Dispatcher {
                 self.confirm(ConfirmAction::OpenPath, &p.target, req)?;
                 self.recheck(&p.target, &real, Access::Read)?;
                 self.ensure_active()?;
-                self.controller.open_path(&real).map_err(|e| self.map_app_error(e))?;
+                self.controller
+                    .open_path(&real)
+                    .map_err(|e| self.map_app_error(e))?;
                 Ok(json!({ "opened": true, "verified": false }))
             }
         }
@@ -890,23 +1010,37 @@ impl Dispatcher {
         if !self.is_allowed_app(&p.name) {
             return Err(denied("app não liberado pelo usuário"));
         }
-        let running = self.controller.list_running().map_err(|e| self.map_app_error(e))?;
+        let running = self
+            .controller
+            .list_running()
+            .map_err(|e| self.map_app_error(e))?;
         let key = normalize_app_name(&p.name);
         if !running.iter().any(|r| normalize_app_name(&r.name) == key) {
-            return Err(ToolError::new(ErrorCode::NotFound, "o app não está em execução"));
+            return Err(ToolError::new(
+                ErrorCode::NotFound,
+                "o app não está em execução",
+            ));
         }
         self.ensure_active()?;
-        self.controller.close_app(&p.name, false).map_err(|e| self.map_app_error(e))?;
+        self.controller
+            .close_app(&p.name, false)
+            .map_err(|e| self.map_app_error(e))?;
         let name = p.name.clone();
         if self.wait_until(self.options.close_wait, || !self.is_running(&name)) {
-            return Ok(json!({ "closed": true, "forced": false, "name": truncate_chars(&p.name, 256) }));
+            return Ok(
+                json!({ "closed": true, "forced": false, "name": truncate_chars(&p.name, 256) }),
+            );
         }
         if !p.force {
-            return Ok(json!({ "closed": false, "forced": false, "name": truncate_chars(&p.name, 256) }));
+            return Ok(
+                json!({ "closed": false, "forced": false, "name": truncate_chars(&p.name, 256) }),
+            );
         }
         // Só força depois de o fim normal ter falhado.
         self.ensure_active()?;
-        self.controller.close_app(&p.name, true).map_err(|e| self.map_app_error(e))?;
+        self.controller
+            .close_app(&p.name, true)
+            .map_err(|e| self.map_app_error(e))?;
         let closed = self.wait_until(self.options.close_wait, || !self.is_running(&name));
         Ok(json!({ "closed": closed, "forced": true, "name": truncate_chars(&p.name, 256) }))
     }
@@ -948,7 +1082,10 @@ mod tests {
         let mut perms = FolderPermissions::new();
         let root = perms.add_folder(dir.path()).unwrap();
         let apps = Arc::new(FakeApps::new(&["Notes", "Safari", "Terminal"], &["Safari"]));
-        let confirmer = Arc::new(TestConfirmer { answer, seen: Mutex::new(Vec::new()) });
+        let confirmer = Arc::new(TestConfirmer {
+            answer,
+            seen: Mutex::new(Vec::new()),
+        });
         let pause = PauseState::new(false);
         let log = Arc::new(LocalLog::new(log_dir.path().join("app.log"), 1_000_000, 2));
         let mut allowed = AllowedApps::new();
@@ -965,7 +1102,16 @@ mod tests {
             log.clone(),
             DispatcherOptions::instant(),
         );
-        Fixture { dispatcher, root, apps, confirmer, pause, log, _dir: dir, _log_dir: log_dir }
+        Fixture {
+            dispatcher,
+            root,
+            apps,
+            confirmer,
+            pause,
+            log,
+            _dir: dir,
+            _log_dir: log_dir,
+        }
     }
 
     fn fixture() -> Fixture {
@@ -1000,7 +1146,15 @@ mod tests {
     fn paused_answers_paused_for_every_tool() {
         let f = fixture();
         f.pause.set_paused(true);
-        for tool in ["app_list", "app_open", "app_close", "file_read", "file_write", "file_list", "local_run"] {
+        for tool in [
+            "app_list",
+            "app_open",
+            "app_close",
+            "file_read",
+            "file_write",
+            "file_list",
+            "local_run",
+        ] {
             assert_eq!(code(call(&f, tool, json!({}))), ErrorCode::Paused, "{tool}");
         }
     }
@@ -1017,14 +1171,21 @@ mod tests {
     #[test]
     fn unknown_tool_is_unsupported() {
         let f = fixture();
-        assert_eq!(code(call(&f, "local_run", json!({}))), ErrorCode::UnsupportedTool);
+        assert_eq!(
+            code(call(&f, "local_run", json!({}))),
+            ErrorCode::UnsupportedTool
+        );
     }
 
     #[test]
     fn unknown_param_is_invalid() {
         let f = fixture();
         assert_eq!(
-            code(call(&f, "file_read", json!({ "path": path_in(&f, "a"), "extra": 1 }))),
+            code(call(
+                &f,
+                "file_read",
+                json!({ "path": path_in(&f, "a"), "extra": 1 })
+            )),
             ErrorCode::InvalidParams
         );
     }
@@ -1047,7 +1208,12 @@ mod tests {
     fn reads_base64_and_truncates() {
         let f = fixture();
         fs::write(f.root.join("b.bin"), [0u8, 1, 2, 3, 4, 5]).unwrap();
-        let v = call(&f, "file_read", json!({ "path": path_in(&f, "b.bin"), "encoding": "base64", "max_bytes": 4 })).unwrap();
+        let v = call(
+            &f,
+            "file_read",
+            json!({ "path": path_in(&f, "b.bin"), "encoding": "base64", "max_bytes": 4 }),
+        )
+        .unwrap();
         assert_eq!(v["content"], BASE64.encode([0u8, 1, 2, 3]));
         assert_eq!(v["truncated"], true);
         assert_eq!(v["size"], 6);
@@ -1057,7 +1223,12 @@ mod tests {
     fn utf8_cut_in_the_middle_drops_only_the_tail() {
         let f = fixture();
         fs::write(f.root.join("u.txt"), "aé").unwrap(); // 'é' ocupa 2 bytes
-        let v = call(&f, "file_read", json!({ "path": path_in(&f, "u.txt"), "max_bytes": 2 })).unwrap();
+        let v = call(
+            &f,
+            "file_read",
+            json!({ "path": path_in(&f, "u.txt"), "max_bytes": 2 }),
+        )
+        .unwrap();
         assert_eq!(v["content"], "a");
         assert_eq!(v["truncated"], true);
     }
@@ -1066,7 +1237,14 @@ mod tests {
     fn invalid_utf8_asks_for_base64() {
         let f = fixture();
         fs::write(f.root.join("x.bin"), [0xffu8, 0xfe, 0xfd]).unwrap();
-        assert_eq!(code(call(&f, "file_read", json!({ "path": path_in(&f, "x.bin") }))), ErrorCode::InvalidParams);
+        assert_eq!(
+            code(call(
+                &f,
+                "file_read",
+                json!({ "path": path_in(&f, "x.bin") })
+            )),
+            ErrorCode::InvalidParams
+        );
     }
 
     #[test]
@@ -1074,8 +1252,22 @@ mod tests {
         let f = fixture();
         fs::write(f.root.join("a.txt"), "x").unwrap();
         let too_big = (MAX_FILE_FOR_TEST + 1) as u64;
-        assert_eq!(code(call(&f, "file_read", json!({ "path": path_in(&f, "a.txt"), "max_bytes": too_big }))), ErrorCode::InvalidParams);
-        assert_eq!(code(call(&f, "file_read", json!({ "path": path_in(&f, "a.txt"), "max_bytes": 0 }))), ErrorCode::InvalidParams);
+        assert_eq!(
+            code(call(
+                &f,
+                "file_read",
+                json!({ "path": path_in(&f, "a.txt"), "max_bytes": too_big })
+            )),
+            ErrorCode::InvalidParams
+        );
+        assert_eq!(
+            code(call(
+                &f,
+                "file_read",
+                json!({ "path": path_in(&f, "a.txt"), "max_bytes": 0 })
+            )),
+            ErrorCode::InvalidParams
+        );
     }
 
     const MAX_FILE_FOR_TEST: usize = 1024 * 1024;
@@ -1090,7 +1282,14 @@ mod tests {
         let v = call(&f, "file_read", json!({ "path": path_in(&f, "a.txt") })).unwrap();
         assert_eq!(v["content"], "0123456789");
         assert_eq!(v["truncated"], true);
-        assert_eq!(code(call(&f, "file_write", json!({ "path": path_in(&f, "w.txt"), "content": "12345678901" }))), ErrorCode::TooLarge);
+        assert_eq!(
+            code(call(
+                &f,
+                "file_write",
+                json!({ "path": path_in(&f, "w.txt"), "content": "12345678901" })
+            )),
+            ErrorCode::TooLarge
+        );
     }
 
     #[test]
@@ -1099,30 +1298,70 @@ mod tests {
         // Fora das pastas liberadas: sempre permission_denied, exista ou não.
         let outside = TempDir::new().unwrap();
         fs::write(outside.path().join("real.txt"), "x").unwrap();
-        let real = outside.path().join("real.txt").to_string_lossy().into_owned();
-        let ghost = outside.path().join("fantasma.txt").to_string_lossy().into_owned();
-        assert_eq!(code(call(&f, "file_read", json!({ "path": real }))), ErrorCode::PermissionDenied);
-        assert_eq!(code(call(&f, "file_read", json!({ "path": ghost }))), ErrorCode::PermissionDenied);
+        let real = outside
+            .path()
+            .join("real.txt")
+            .to_string_lossy()
+            .into_owned();
+        let ghost = outside
+            .path()
+            .join("fantasma.txt")
+            .to_string_lossy()
+            .into_owned();
+        assert_eq!(
+            code(call(&f, "file_read", json!({ "path": real }))),
+            ErrorCode::PermissionDenied
+        );
+        assert_eq!(
+            code(call(&f, "file_read", json!({ "path": ghost }))),
+            ErrorCode::PermissionDenied
+        );
         // Dentro, mas inexistente: not_found.
-        assert_eq!(code(call(&f, "file_read", json!({ "path": path_in(&f, "nao-existe.txt") }))), ErrorCode::NotFound);
+        assert_eq!(
+            code(call(
+                &f,
+                "file_read",
+                json!({ "path": path_in(&f, "nao-existe.txt") })
+            )),
+            ErrorCode::NotFound
+        );
     }
 
     #[test]
     fn rejects_relative_parent_nul_and_sensitive() {
         let f = fixture();
-        assert_eq!(code(call(&f, "file_read", json!({ "path": "a.txt" }))), ErrorCode::InvalidParams);
+        assert_eq!(
+            code(call(&f, "file_read", json!({ "path": "a.txt" }))),
+            ErrorCode::InvalidParams
+        );
         let parent = format!("{}/../etc/passwd", f.root.display());
-        assert_eq!(code(call(&f, "file_read", json!({ "path": parent }))), ErrorCode::PermissionDenied);
-        assert_eq!(code(call(&f, "file_read", json!({ "path": "/tmp/a\u{0}b" }))), ErrorCode::InvalidParams);
+        assert_eq!(
+            code(call(&f, "file_read", json!({ "path": parent }))),
+            ErrorCode::PermissionDenied
+        );
+        assert_eq!(
+            code(call(&f, "file_read", json!({ "path": "/tmp/a\u{0}b" }))),
+            ErrorCode::InvalidParams
+        );
         fs::write(f.root.join(".env"), "TOKEN=1").unwrap();
-        assert_eq!(code(call(&f, "file_read", json!({ "path": path_in(&f, ".env") }))), ErrorCode::PermissionDenied);
+        assert_eq!(
+            code(call(
+                &f,
+                "file_read",
+                json!({ "path": path_in(&f, ".env") })
+            )),
+            ErrorCode::PermissionDenied
+        );
     }
 
     #[test]
     fn reading_a_directory_is_not_a_file() {
         let f = fixture();
         fs::create_dir(f.root.join("sub")).unwrap();
-        assert_eq!(code(call(&f, "file_read", json!({ "path": path_in(&f, "sub") }))), ErrorCode::NotAFile);
+        assert_eq!(
+            code(call(&f, "file_read", json!({ "path": path_in(&f, "sub") }))),
+            ErrorCode::NotAFile
+        );
     }
 
     #[cfg(unix)]
@@ -1131,10 +1370,28 @@ mod tests {
         let f = fixture();
         let outside = TempDir::new().unwrap();
         fs::write(outside.path().join("segredo.txt"), "x").unwrap();
-        std::os::unix::fs::symlink(outside.path().join("segredo.txt"), f.root.join("link")).unwrap();
-        assert_eq!(code(call(&f, "file_read", json!({ "path": path_in(&f, "link") }))), ErrorCode::PermissionDenied);
-        assert_eq!(code(call(&f, "file_write", json!({ "path": path_in(&f, "link"), "content": "y", "mode": "overwrite" }))), ErrorCode::PermissionDenied);
-        assert_eq!(fs::read_to_string(outside.path().join("segredo.txt")).unwrap(), "x");
+        std::os::unix::fs::symlink(outside.path().join("segredo.txt"), f.root.join("link"))
+            .unwrap();
+        assert_eq!(
+            code(call(
+                &f,
+                "file_read",
+                json!({ "path": path_in(&f, "link") })
+            )),
+            ErrorCode::PermissionDenied
+        );
+        assert_eq!(
+            code(call(
+                &f,
+                "file_write",
+                json!({ "path": path_in(&f, "link"), "content": "y", "mode": "overwrite" })
+            )),
+            ErrorCode::PermissionDenied
+        );
+        assert_eq!(
+            fs::read_to_string(outside.path().join("segredo.txt")).unwrap(),
+            "x"
+        );
     }
 
     // ----- file_write -----
@@ -1147,16 +1404,31 @@ mod tests {
         assert_eq!(v["bytes_written"], 2);
         assert_eq!(v["created"], true);
         assert_eq!(fs::read_to_string(f.root.join("novo.txt")).unwrap(), "oi");
-        assert_eq!(code(call(&f, "file_write", json!({ "path": path, "content": "de novo" }))), ErrorCode::AlreadyExists);
+        assert_eq!(
+            code(call(
+                &f,
+                "file_write",
+                json!({ "path": path, "content": "de novo" })
+            )),
+            ErrorCode::AlreadyExists
+        );
         assert_eq!(fs::read_to_string(f.root.join("novo.txt")).unwrap(), "oi");
-        assert!(f.confirmer.seen.lock().unwrap().is_empty(), "criar arquivo novo não pede confirmação");
+        assert!(
+            f.confirmer.seen.lock().unwrap().is_empty(),
+            "criar arquivo novo não pede confirmação"
+        );
     }
 
     #[test]
     fn overwrite_asks_confirmation_and_is_atomic() {
         let f = fixture();
         fs::write(f.root.join("a.txt"), "velho").unwrap();
-        let v = call(&f, "file_write", json!({ "path": path_in(&f, "a.txt"), "content": "novo", "mode": "overwrite" })).unwrap();
+        let v = call(
+            &f,
+            "file_write",
+            json!({ "path": path_in(&f, "a.txt"), "content": "novo", "mode": "overwrite" }),
+        )
+        .unwrap();
         assert_eq!(v["created"], false);
         assert_eq!(fs::read_to_string(f.root.join("a.txt")).unwrap(), "novo");
         let seen = f.confirmer.seen.lock().unwrap();
@@ -1164,7 +1436,11 @@ mod tests {
         assert_eq!(seen[0].action, ConfirmAction::OverwriteFile);
         assert_eq!(seen[0].requester.as_deref(), Some("Cortex"));
         // Nenhum temporário sobrou.
-        let leftovers: Vec<_> = fs::read_dir(&f.root).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().ends_with(".tmp")).collect();
+        let leftovers: Vec<_> = fs::read_dir(&f.root)
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().ends_with(".tmp"))
+            .collect();
         assert!(leftovers.is_empty());
     }
 
@@ -1172,7 +1448,14 @@ mod tests {
     fn declined_overwrite_keeps_file() {
         let f = fixture_with(false);
         fs::write(f.root.join("a.txt"), "velho").unwrap();
-        assert_eq!(code(call(&f, "file_write", json!({ "path": path_in(&f, "a.txt"), "content": "novo", "mode": "overwrite" }))), ErrorCode::UserDeclined);
+        assert_eq!(
+            code(call(
+                &f,
+                "file_write",
+                json!({ "path": path_in(&f, "a.txt"), "content": "novo", "mode": "overwrite" })
+            )),
+            ErrorCode::UserDeclined
+        );
         assert_eq!(fs::read_to_string(f.root.join("a.txt")).unwrap(), "velho");
     }
 
@@ -1180,10 +1463,20 @@ mod tests {
     fn append_asks_confirmation_only_for_existing() {
         let f = fixture();
         let path = path_in(&f, "log.txt");
-        let v = call(&f, "file_write", json!({ "path": path, "content": "a", "mode": "append" })).unwrap();
+        let v = call(
+            &f,
+            "file_write",
+            json!({ "path": path, "content": "a", "mode": "append" }),
+        )
+        .unwrap();
         assert_eq!(v["created"], true);
         assert!(f.confirmer.seen.lock().unwrap().is_empty());
-        call(&f, "file_write", json!({ "path": path, "content": "b", "mode": "append" })).unwrap();
+        call(
+            &f,
+            "file_write",
+            json!({ "path": path, "content": "b", "mode": "append" }),
+        )
+        .unwrap();
         assert_eq!(fs::read_to_string(f.root.join("log.txt")).unwrap(), "ab");
         assert_eq!(f.confirmer.seen.lock().unwrap().len(), 1);
     }
@@ -1192,23 +1485,58 @@ mod tests {
     fn write_validates_size_encoding_and_location() {
         let f = fixture();
         let big = "a".repeat(MAX_FILE_FOR_TEST + 1);
-        assert_eq!(code(call(&f, "file_write", json!({ "path": path_in(&f, "g.txt"), "content": big }))), ErrorCode::TooLarge);
-        assert_eq!(code(call(&f, "file_write", json!({ "path": path_in(&f, "g.txt"), "content": "!!!", "encoding": "base64" }))), ErrorCode::InvalidParams);
+        assert_eq!(
+            code(call(
+                &f,
+                "file_write",
+                json!({ "path": path_in(&f, "g.txt"), "content": big })
+            )),
+            ErrorCode::TooLarge
+        );
+        assert_eq!(
+            code(call(
+                &f,
+                "file_write",
+                json!({ "path": path_in(&f, "g.txt"), "content": "!!!", "encoding": "base64" })
+            )),
+            ErrorCode::InvalidParams
+        );
         let v = call(&f, "file_write", json!({ "path": path_in(&f, "b.bin"), "content": BASE64.encode([1u8, 2, 3]), "encoding": "base64" })).unwrap();
         assert_eq!(v["bytes_written"], 3);
         assert_eq!(fs::read(f.root.join("b.bin")).unwrap(), vec![1u8, 2, 3]);
         let outside = TempDir::new().unwrap();
         let target = outside.path().join("x.txt").to_string_lossy().into_owned();
-        assert_eq!(code(call(&f, "file_write", json!({ "path": target, "content": "x" }))), ErrorCode::PermissionDenied);
+        assert_eq!(
+            code(call(
+                &f,
+                "file_write",
+                json!({ "path": target, "content": "x" })
+            )),
+            ErrorCode::PermissionDenied
+        );
         assert!(!outside.path().join("x.txt").exists());
     }
 
     #[test]
     fn write_needs_existing_parent_and_refuses_directory() {
         let f = fixture();
-        assert_eq!(code(call(&f, "file_write", json!({ "path": path_in(&f, "falta/x.txt"), "content": "x" }))), ErrorCode::NotFound);
+        assert_eq!(
+            code(call(
+                &f,
+                "file_write",
+                json!({ "path": path_in(&f, "falta/x.txt"), "content": "x" })
+            )),
+            ErrorCode::NotFound
+        );
         fs::create_dir(f.root.join("pasta")).unwrap();
-        assert_eq!(code(call(&f, "file_write", json!({ "path": path_in(&f, "pasta"), "content": "x", "mode": "overwrite" }))), ErrorCode::NotAFile);
+        assert_eq!(
+            code(call(
+                &f,
+                "file_write",
+                json!({ "path": path_in(&f, "pasta"), "content": "x", "mode": "overwrite" })
+            )),
+            ErrorCode::NotAFile
+        );
     }
 
     // ----- file_list -----
@@ -1221,7 +1549,10 @@ mod tests {
         fs::create_dir(f.root.join("c")).unwrap();
         let v = call(&f, "file_list", json!({ "path": f.root.to_string_lossy() })).unwrap();
         let entries = v["entries"].as_array().unwrap();
-        let names: Vec<&str> = entries.iter().map(|e| e["name"].as_str().unwrap()).collect();
+        let names: Vec<&str> = entries
+            .iter()
+            .map(|e| e["name"].as_str().unwrap())
+            .collect();
         assert_eq!(names, vec!["a.txt", "b.txt", "c"]);
         assert_eq!(entries[1]["size"], 5);
         assert_eq!(entries[2]["type"], "dir");
@@ -1234,13 +1565,39 @@ mod tests {
         for i in 0..5 {
             fs::write(f.root.join(format!("f{i}.txt")), "x").unwrap();
         }
-        let v = call(&f, "file_list", json!({ "path": f.root.to_string_lossy(), "max_entries": 2 })).unwrap();
+        let v = call(
+            &f,
+            "file_list",
+            json!({ "path": f.root.to_string_lossy(), "max_entries": 2 }),
+        )
+        .unwrap();
         assert_eq!(v["entries"].as_array().unwrap().len(), 2);
         assert_eq!(v["truncated"], true);
-        assert_eq!(code(call(&f, "file_list", json!({ "path": f.root.to_string_lossy(), "max_entries": 0 }))), ErrorCode::InvalidParams);
-        assert_eq!(code(call(&f, "file_list", json!({ "path": path_in(&f, "f0.txt") }))), ErrorCode::NotADirectory);
+        assert_eq!(
+            code(call(
+                &f,
+                "file_list",
+                json!({ "path": f.root.to_string_lossy(), "max_entries": 0 })
+            )),
+            ErrorCode::InvalidParams
+        );
+        assert_eq!(
+            code(call(
+                &f,
+                "file_list",
+                json!({ "path": path_in(&f, "f0.txt") })
+            )),
+            ErrorCode::NotADirectory
+        );
         let outside = TempDir::new().unwrap();
-        assert_eq!(code(call(&f, "file_list", json!({ "path": outside.path().to_string_lossy() }))), ErrorCode::PermissionDenied);
+        assert_eq!(
+            code(call(
+                &f,
+                "file_list",
+                json!({ "path": outside.path().to_string_lossy() })
+            )),
+            ErrorCode::PermissionDenied
+        );
     }
 
     // ----- apps -----
@@ -1280,28 +1637,73 @@ mod tests {
     #[test]
     fn open_not_allowed_app_is_denied_without_touching_system() {
         let f = fixture();
-        assert_eq!(code(call(&f, "app_open", json!({ "target": "Terminal" }))), ErrorCode::PermissionDenied);
+        assert_eq!(
+            code(call(&f, "app_open", json!({ "target": "Terminal" }))),
+            ErrorCode::PermissionDenied
+        );
         assert!(f.apps.calls().is_empty());
-        assert_eq!(code(call(&f, "app_open", json!({ "target": "-rf" }))), ErrorCode::InvalidParams);
+        assert_eq!(
+            code(call(&f, "app_open", json!({ "target": "-rf" }))),
+            ErrorCode::InvalidParams
+        );
     }
 
     #[test]
     fn open_url_rules_and_confirmation() {
         let f = fixture();
-        assert_eq!(code(call(&f, "app_open", json!({ "target": "file:///etc/passwd", "kind": "url" }))), ErrorCode::InvalidParams);
-        assert_eq!(code(call(&f, "app_open", json!({ "target": "javascript:alert(1)", "kind": "url" }))), ErrorCode::InvalidParams);
-        assert_eq!(code(call(&f, "app_open", json!({ "target": "https://user:senha@exemplo.com", "kind": "url" }))), ErrorCode::InvalidParams);
+        assert_eq!(
+            code(call(
+                &f,
+                "app_open",
+                json!({ "target": "file:///etc/passwd", "kind": "url" })
+            )),
+            ErrorCode::InvalidParams
+        );
+        assert_eq!(
+            code(call(
+                &f,
+                "app_open",
+                json!({ "target": "javascript:alert(1)", "kind": "url" })
+            )),
+            ErrorCode::InvalidParams
+        );
+        assert_eq!(
+            code(call(
+                &f,
+                "app_open",
+                json!({ "target": "https://user:senha@exemplo.com", "kind": "url" })
+            )),
+            ErrorCode::InvalidParams
+        );
         assert!(f.apps.calls().is_empty());
-        let v = call(&f, "app_open", json!({ "target": "https://exemplo.com/a?b=1", "kind": "url" })).unwrap();
+        let v = call(
+            &f,
+            "app_open",
+            json!({ "target": "https://exemplo.com/a?b=1", "kind": "url" }),
+        )
+        .unwrap();
         assert_eq!(v["verified"], false);
-        assert_eq!(f.apps.calls(), vec!["url:https://exemplo.com/a?b=1".to_string()]);
-        assert_eq!(f.confirmer.seen.lock().unwrap()[0].action, ConfirmAction::OpenUrl);
+        assert_eq!(
+            f.apps.calls(),
+            vec!["url:https://exemplo.com/a?b=1".to_string()]
+        );
+        assert_eq!(
+            f.confirmer.seen.lock().unwrap()[0].action,
+            ConfirmAction::OpenUrl
+        );
     }
 
     #[test]
     fn declined_url_is_not_opened() {
         let f = fixture_with(false);
-        assert_eq!(code(call(&f, "app_open", json!({ "target": "https://exemplo.com", "kind": "url" }))), ErrorCode::UserDeclined);
+        assert_eq!(
+            code(call(
+                &f,
+                "app_open",
+                json!({ "target": "https://exemplo.com", "kind": "url" })
+            )),
+            ErrorCode::UserDeclined
+        );
         assert!(f.apps.calls().is_empty());
     }
 
@@ -1311,11 +1713,37 @@ mod tests {
         fs::write(f.root.join("doc.pdf"), "x").unwrap();
         fs::write(f.root.join("run.sh"), "x").unwrap();
         fs::write(f.root.join("setup.EXE"), "x").unwrap();
-        let v = call(&f, "app_open", json!({ "target": path_in(&f, "doc.pdf"), "kind": "path" })).unwrap();
+        let v = call(
+            &f,
+            "app_open",
+            json!({ "target": path_in(&f, "doc.pdf"), "kind": "path" }),
+        )
+        .unwrap();
         assert_eq!(v["opened"], true);
-        assert_eq!(code(call(&f, "app_open", json!({ "target": path_in(&f, "run.sh"), "kind": "path" }))), ErrorCode::PermissionDenied);
-        assert_eq!(code(call(&f, "app_open", json!({ "target": path_in(&f, "setup.EXE"), "kind": "path" }))), ErrorCode::PermissionDenied);
-        assert_eq!(code(call(&f, "app_open", json!({ "target": "/etc/hosts", "kind": "path" }))), ErrorCode::PermissionDenied);
+        assert_eq!(
+            code(call(
+                &f,
+                "app_open",
+                json!({ "target": path_in(&f, "run.sh"), "kind": "path" })
+            )),
+            ErrorCode::PermissionDenied
+        );
+        assert_eq!(
+            code(call(
+                &f,
+                "app_open",
+                json!({ "target": path_in(&f, "setup.EXE"), "kind": "path" })
+            )),
+            ErrorCode::PermissionDenied
+        );
+        assert_eq!(
+            code(call(
+                &f,
+                "app_open",
+                json!({ "target": "/etc/hosts", "kind": "path" })
+            )),
+            ErrorCode::PermissionDenied
+        );
         assert_eq!(f.apps.calls().len(), 1);
     }
 
@@ -1339,14 +1767,27 @@ mod tests {
         assert_eq!(forced["closed"], true);
         assert_eq!(forced["forced"], true);
         let calls = f.apps.calls();
-        assert_eq!(calls, vec!["close:Safari:soft", "close:Safari:soft", "close:Safari:force"]);
+        assert_eq!(
+            calls,
+            vec![
+                "close:Safari:soft",
+                "close:Safari:soft",
+                "close:Safari:force"
+            ]
+        );
     }
 
     #[test]
     fn close_denied_or_not_running() {
         let f = fixture();
-        assert_eq!(code(call(&f, "app_close", json!({ "name": "Terminal" }))), ErrorCode::PermissionDenied);
-        assert_eq!(code(call(&f, "app_close", json!({ "name": "Notes" }))), ErrorCode::NotFound);
+        assert_eq!(
+            code(call(&f, "app_close", json!({ "name": "Terminal" }))),
+            ErrorCode::PermissionDenied
+        );
+        assert_eq!(
+            code(call(&f, "app_close", json!({ "name": "Notes" }))),
+            ErrorCode::NotFound
+        );
         assert!(f.apps.calls().is_empty());
     }
 
@@ -1356,8 +1797,17 @@ mod tests {
     fn log_records_actions_without_content() {
         let f = fixture();
         let path = path_in(&f, "segredo.txt");
-        call(&f, "file_write", json!({ "path": path, "content": "CONTEUDO-SECRETO-XYZ" })).unwrap();
-        let _ = call(&f, "file_read", json!({ "path": path_in(&f, "nao-existe.txt") }));
+        call(
+            &f,
+            "file_write",
+            json!({ "path": path, "content": "CONTEUDO-SECRETO-XYZ" }),
+        )
+        .unwrap();
+        let _ = call(
+            &f,
+            "file_read",
+            json!({ "path": path_in(&f, "nao-existe.txt") }),
+        );
         let text = f.log.tail(50).unwrap().join("\n");
         assert!(text.contains("tool=file_write"));
         assert!(text.contains("requester=Cortex"));
@@ -1382,7 +1832,13 @@ mod tests {
         ] {
             assert!(windows_path_forbidden(bad), "{bad}");
         }
-        for good in [r"C:\Users\fe\doc.txt", r"C:/Users/fe/doc.txt", r"C:\a\COM10", r"C:\a\console.txt", "/home/fe/doc.txt"] {
+        for good in [
+            r"C:\Users\fe\doc.txt",
+            r"C:/Users/fe/doc.txt",
+            r"C:\a\COM10",
+            r"C:\a\console.txt",
+            "/home/fe/doc.txt",
+        ] {
             assert!(!windows_path_forbidden(good), "{good}");
         }
     }
@@ -1392,7 +1848,9 @@ mod tests {
         assert!(dangerous_extension(Path::new("/a/run.SH")));
         assert!(dangerous_extension(Path::new("/a/setup.exe")));
         assert!(dangerous_extension(Path::new("/Applications/X.app")));
-        assert!(dangerous_extension(Path::new("/a/X.app/Contents/Info.plist")));
+        assert!(dangerous_extension(Path::new(
+            "/a/X.app/Contents/Info.plist"
+        )));
         assert!(!dangerous_extension(Path::new("/a/doc.pdf")));
         assert!(!dangerous_extension(Path::new("/a/pasta")));
     }

@@ -55,7 +55,11 @@ pub fn is_token_rejection(code: &str) -> bool {
 /// Antes daqui a regra era interpretar qualquer `pairing_*` como "peça código
 /// novo", mesmo quando a tentativa levava token; agora um `error` de token vence
 /// sempre, e um `error` de pareamento só vale se de fato mandamos código.
-pub fn classify_server_error(code: &str, sent_pairing: bool, retry_after_s: Option<u64>) -> Disposition {
+pub fn classify_server_error(
+    code: &str,
+    sent_pairing: bool,
+    retry_after_s: Option<u64>,
+) -> Disposition {
     if is_token_rejection(code) {
         return Disposition::ClearTokenAndPair;
     }
@@ -116,7 +120,10 @@ mod tests {
     #[test]
     fn token_problems_clear_the_token() {
         for code in ["token_invalid", "token_revoked", "revoked"] {
-            assert_eq!(classify_server_error(code, false, None), Disposition::ClearTokenAndPair);
+            assert_eq!(
+                classify_server_error(code, false, None),
+                Disposition::ClearTokenAndPair
+            );
         }
     }
 
@@ -124,20 +131,31 @@ mod tests {
     fn token_problem_wins_over_pairing_hint() {
         // Mesmo se a tentativa era de pareamento, um erro de token manda apagar o cofre
         // só quando havia token; aqui o app nem mandou token, então não apaga nada de válido.
-        assert_eq!(classify_server_error("token_invalid", true, None), Disposition::ClearTokenAndPair);
+        assert_eq!(
+            classify_server_error("token_invalid", true, None),
+            Disposition::ClearTokenAndPair
+        );
     }
 
     #[test]
     fn pairing_problems_ask_for_a_new_code() {
         for code in ["pairing_invalid", "pairing_expired"] {
-            assert_eq!(classify_server_error(code, true, None), Disposition::NeedsNewPairingCode);
+            assert_eq!(
+                classify_server_error(code, true, None),
+                Disposition::NeedsNewPairingCode
+            );
         }
     }
 
     #[test]
     fn pairing_list_from_protocol_section_11_asks_for_a_new_code() {
         // Códigos que o servidor do plugin pode devolver e que exigem código novo.
-        for code in ["pairing_used", "pairing_locked", "device_mismatch", "capacity"] {
+        for code in [
+            "pairing_used",
+            "pairing_locked",
+            "device_mismatch",
+            "capacity",
+        ] {
             assert_eq!(
                 classify_server_error(code, true, None),
                 Disposition::NeedsNewPairingCode,
@@ -149,7 +167,14 @@ mod tests {
     #[test]
     fn pairing_error_while_using_token_resyncs_the_vault() {
         // Antes: caía em Retry e o laço repetia o mesmo token para sempre.
-        for code in ["pairing_invalid", "pairing_expired", "pairing_used", "pairing_locked", "device_mismatch", "capacity"] {
+        for code in [
+            "pairing_invalid",
+            "pairing_expired",
+            "pairing_used",
+            "pairing_locked",
+            "device_mismatch",
+            "capacity",
+        ] {
             assert_eq!(
                 classify_server_error(code, false, None),
                 Disposition::ClearTokenAndPair,
@@ -176,33 +201,73 @@ mod tests {
             classify_server_error("rate_limited", false, Some(0)),
             Disposition::RetryAfter(Duration::from_secs(1))
         );
-        assert_eq!(classify_server_error("rate_limited", true, Some(30)), Disposition::NeedsNewPairingCode);
+        assert_eq!(
+            classify_server_error("rate_limited", true, Some(30)),
+            Disposition::NeedsNewPairingCode
+        );
     }
 
     #[test]
     fn version_and_replaced_do_not_loop() {
-        assert_eq!(classify_server_error("unsupported_version", false, None), Disposition::UpdateRequired);
-        assert_eq!(classify_server_error("replaced", false, None), Disposition::Stop);
+        assert_eq!(
+            classify_server_error("unsupported_version", false, None),
+            Disposition::UpdateRequired
+        );
+        assert_eq!(
+            classify_server_error("replaced", false, None),
+            Disposition::Stop
+        );
     }
 
     #[test]
     fn unknown_errors_retry_with_backoff() {
-        assert_eq!(classify_server_error("internal", false, None), Disposition::Retry);
-        assert_eq!(classify_server_error("algo_novo", false, None), Disposition::Retry);
-        assert_eq!(classify_server_error("hello_timeout", false, None), Disposition::Retry);
+        assert_eq!(
+            classify_server_error("internal", false, None),
+            Disposition::Retry
+        );
+        assert_eq!(
+            classify_server_error("algo_novo", false, None),
+            Disposition::Retry
+        );
+        assert_eq!(
+            classify_server_error("hello_timeout", false, None),
+            Disposition::Retry
+        );
     }
 
     #[test]
     fn close_codes_map_to_dispositions() {
-        assert_eq!(classify_close_code(4001, false), Disposition::ClearTokenAndPair);
-        assert_eq!(classify_close_code(4401, true), Disposition::NeedsNewPairingCode);
-        assert_eq!(classify_close_code(4401, false), Disposition::ClearTokenAndPair);
-        assert_eq!(classify_close_code(4409, false), Disposition::UpdateRequired);
+        assert_eq!(
+            classify_close_code(4001, false),
+            Disposition::ClearTokenAndPair
+        );
+        assert_eq!(
+            classify_close_code(4401, true),
+            Disposition::NeedsNewPairingCode
+        );
+        assert_eq!(
+            classify_close_code(4401, false),
+            Disposition::ClearTokenAndPair
+        );
+        assert_eq!(
+            classify_close_code(4409, false),
+            Disposition::UpdateRequired
+        );
         assert_eq!(classify_close_code(4009, false), Disposition::Stop);
-        assert_eq!(classify_close_code(4429, false), Disposition::RetryAfter(Duration::from_secs(60)));
-        assert_eq!(classify_close_code(4429, true), Disposition::NeedsNewPairingCode);
+        assert_eq!(
+            classify_close_code(4429, false),
+            Disposition::RetryAfter(Duration::from_secs(60))
+        );
+        assert_eq!(
+            classify_close_code(4429, true),
+            Disposition::NeedsNewPairingCode
+        );
         for code in [1000u16, 1009, 4400, 4408, 1006, 4999] {
-            assert_eq!(classify_close_code(code, false), Disposition::Retry, "{code}");
+            assert_eq!(
+                classify_close_code(code, false),
+                Disposition::Retry,
+                "{code}"
+            );
         }
     }
 }

@@ -103,7 +103,12 @@ fn toggle_pause(app: &AppHandle) {
     if let Err(e) = estado.save_config() {
         estado.note_error(&e);
     }
-    if let Some(cliente) = estado.client.lock().unwrap_or_else(|p| p.into_inner()).clone() {
+    if let Some(cliente) = estado
+        .client
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .clone()
+    {
         cliente.notify_pause_changed();
     }
     let _ = rebuild(app);

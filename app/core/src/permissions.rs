@@ -167,7 +167,9 @@ pub fn is_sensitive_name(raw_name: &str) -> bool {
         }
     }
     // Nome que só esconde o segredo por prefixo: `credentials-prod.json`.
-    if name.starts_with("credentials") || name.starts_with("secrets.") || name.starts_with(".pgpass")
+    if name.starts_with("credentials")
+        || name.starts_with("secrets.")
+        || name.starts_with(".pgpass")
     {
         return true;
     }
@@ -474,7 +476,9 @@ mod tests {
     #[test]
     fn write_new_file_in_existing_folder_is_allowed() {
         let (perms, root, _g) = setup();
-        let got = perms.resolve(&root.join("novo.txt"), Access::Write).unwrap();
+        let got = perms
+            .resolve(&root.join("novo.txt"), Access::Write)
+            .unwrap();
         assert_eq!(got, root.join("novo.txt"));
     }
 
@@ -521,7 +525,13 @@ mod tests {
     #[test]
     fn regression_a2_private_key_by_extension_is_denied() {
         let (perms, root, _g) = setup();
-        for nome in ["chave.pem", "server.KEY", "cert.p12", "store.pfx", "segredo.kdbx"] {
+        for nome in [
+            "chave.pem",
+            "server.KEY",
+            "cert.p12",
+            "store.pfx",
+            "segredo.kdbx",
+        ] {
             fs::write(root.join(nome), "x").unwrap();
             assert_eq!(
                 perms.resolve(&root.join(nome), Access::Read),
@@ -534,7 +544,12 @@ mod tests {
     #[test]
     fn regression_a2_credentials_json_and_pgpass_are_denied() {
         let (perms, root, _g) = setup();
-        for nome in ["credentials.json", ".pgpass", ".git-credentials", "service-account.json"] {
+        for nome in [
+            "credentials.json",
+            ".pgpass",
+            ".git-credentials",
+            "service-account.json",
+        ] {
             fs::write(root.join(nome), "x").unwrap();
             assert_eq!(
                 perms.resolve(&root.join(nome), Access::Read),
@@ -557,10 +572,7 @@ mod tests {
         );
         // E a pasta em si também não pode ser liberada.
         let mut novo = FolderPermissions::new();
-        assert_eq!(
-            novo.add_folder(&keychains),
-            Err(PermissionError::Sensitive)
-        );
+        assert_eq!(novo.add_folder(&keychains), Err(PermissionError::Sensitive));
     }
 
     #[test]
@@ -591,7 +603,13 @@ mod tests {
 
     #[test]
     fn sensitive_name_helper_matches_the_rules() {
-        for nome in [".ssh", "chave.pem", ".env.local", "credentials-prod.json", "secrets.yaml"] {
+        for nome in [
+            ".ssh",
+            "chave.pem",
+            ".env.local",
+            "credentials-prod.json",
+            "secrets.yaml",
+        ] {
             assert!(is_sensitive_name(nome), "{nome} devia ser sensível");
         }
         for nome in ["notas.md", "foto.png", "chaves-do-imovel.docx", "keys.txt"] {
@@ -603,8 +621,12 @@ mod tests {
 
     #[test]
     fn path_looks_sensitive_sees_every_component() {
-        assert!(path_looks_sensitive(Path::new("/Users/ana/projeto/keys/planilha.csv")));
+        assert!(path_looks_sensitive(Path::new(
+            "/Users/ana/projeto/keys/planilha.csv"
+        )));
         assert!(path_looks_sensitive(Path::new("/Users/ana/chave.pem")));
-        assert!(!path_looks_sensitive(Path::new("/Users/ana/Documentos/notas.md")));
+        assert!(!path_looks_sensitive(Path::new(
+            "/Users/ana/Documentos/notas.md"
+        )));
     }
 }

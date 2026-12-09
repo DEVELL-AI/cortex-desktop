@@ -17,7 +17,11 @@ use cortex_desktop_core::log::{redact, redact_target, Level, LocalLog};
 use tempfile::TempDir;
 
 fn log_in(dir: &TempDir, max_bytes: usize, keep: usize) -> LocalLog {
-    LocalLog::new(dir.path().join("cortex-desktop.log"), max_bytes as u64, keep)
+    LocalLog::new(
+        dir.path().join("cortex-desktop.log"),
+        max_bytes as u64,
+        keep,
+    )
 }
 
 #[test]
@@ -25,8 +29,10 @@ fn secrets_never_reach_the_file() {
     let dir = TempDir::new().unwrap();
     let log = log_in(&dir, 1_000_000, 2);
     log.append(Level::Info, "login token=abc123def ok").unwrap();
-    log.append(Level::Info, r#"{"password":"hunter2","x":1}"#).unwrap();
-    log.append(Level::Info, "Authorization: Bearer abc.def.ghi").unwrap();
+    log.append(Level::Info, r#"{"password":"hunter2","x":1}"#)
+        .unwrap();
+    log.append(Level::Info, "Authorization: Bearer abc.def.ghi")
+        .unwrap();
     log.append(Level::Info, "codigo=ABCD-2345").unwrap();
 
     let text = fs::read_to_string(log.path()).unwrap();
@@ -48,7 +54,11 @@ fn long_words_are_masked_in_free_message() {
 fn newlines_cannot_forge_log_lines() {
     let dir = TempDir::new().unwrap();
     let log = log_in(&dir, 1_000_000, 2);
-    log.append(Level::Warn, "primeira linha\n2024-01-01 00:00:00 INFO linha falsa").unwrap();
+    log.append(
+        Level::Warn,
+        "primeira linha\n2024-01-01 00:00:00 INFO linha falsa",
+    )
+    .unwrap();
     let text = fs::read_to_string(log.path()).unwrap();
     assert_eq!(text.lines().count(), 1, "quebra de linha virou espaço");
 }
@@ -81,7 +91,8 @@ fn long_path_stays_readable_in_audit_line() {
     assert!(path.len() > 32);
     let dir = TempDir::new().unwrap();
     let log = log_in(&dir, 1_000_000, 2);
-    log.append_field(Level::Warn, &format!("target={path}")).unwrap();
+    log.append_field(Level::Warn, &format!("target={path}"))
+        .unwrap();
     let text = fs::read_to_string(log.path()).unwrap();
     assert!(text.contains(path), "o alvo da ação sumiu do log: {text}");
     // A mensagem livre continua estrita, de propósito.
@@ -102,10 +113,20 @@ fn rotation_keeps_bounded_number_of_files() {
     let dir = TempDir::new().unwrap();
     let log = log_in(&dir, 400, 2);
     for i in 0..200 {
-        log.append(Level::Info, &format!("linha numero {i} com algum texto para encher")).unwrap();
+        log.append(
+            Level::Info,
+            &format!("linha numero {i} com algum texto para encher"),
+        )
+        .unwrap();
     }
-    let files = fs::read_dir(dir.path()).unwrap().filter_map(|e| e.ok()).count();
-    assert!(files <= 3, "no maximo o atual e duas rotacoes, veio {files}");
+    let files = fs::read_dir(dir.path())
+        .unwrap()
+        .filter_map(|e| e.ok())
+        .count();
+    assert!(
+        files <= 3,
+        "no maximo o atual e duas rotacoes, veio {files}"
+    );
 }
 
 #[test]

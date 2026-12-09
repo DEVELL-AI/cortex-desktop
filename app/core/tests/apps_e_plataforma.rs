@@ -15,7 +15,9 @@ use std::fs;
 use std::sync::{Arc, RwLock};
 
 use cortex_desktop_core::apps::{AllowedApps, AppController, FakeApps};
-use cortex_desktop_core::handlers::{ConfirmAction, Confirmer, ConfirmRequest, Dispatcher, DispatcherOptions};
+use cortex_desktop_core::handlers::{
+    ConfirmAction, ConfirmRequest, Confirmer, Dispatcher, DispatcherOptions,
+};
 use cortex_desktop_core::log::LocalLog;
 use cortex_desktop_core::pause::PauseState;
 use cortex_desktop_core::permissions::FolderPermissions;
@@ -31,7 +33,10 @@ struct FixedConfirmer {
 
 impl Confirmer for FixedConfirmer {
     fn confirm(&self, request: &ConfirmRequest) -> bool {
-        self.seen.lock().unwrap_or_else(|p| p.into_inner()).push(request.clone());
+        self.seen
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .push(request.clone());
         self.answer
     }
 }
@@ -57,7 +62,10 @@ fn bench_with_confirmation(answer: bool) -> Bench {
     allowed.add("Notes");
     allowed.add("Safari");
 
-    let confirmations = Arc::new(FixedConfirmer { answer, seen: std::sync::Mutex::new(Vec::new()) });
+    let confirmations = Arc::new(FixedConfirmer {
+        answer,
+        seen: std::sync::Mutex::new(Vec::new()),
+    });
     let pause = PauseState::new(false);
     let log = Arc::new(LocalLog::new(log_dir.path().join("app.log"), 4_000_000, 2));
 
@@ -73,7 +81,15 @@ fn bench_with_confirmation(answer: bool) -> Bench {
         DispatcherOptions::instant(),
     );
 
-    Bench { dispatcher, root, apps, pause, confirmations, _root_dir: root_dir, _log_dir: log_dir }
+    Bench {
+        dispatcher,
+        root,
+        apps,
+        pause,
+        confirmations,
+        _root_dir: root_dir,
+        _log_dir: log_dir,
+    }
 }
 
 fn bench() -> Bench {
@@ -112,14 +128,23 @@ fn inside(b: &Bench, name: &str) -> String {
 #[test]
 fn opening_app_that_user_did_not_release_never_reaches_the_system() {
     let b = bench();
-    assert_eq!(code(call(&b, "app_open", json!({ "target": "Terminal" }))), ErrorCode::PermissionDenied);
-    assert!(b.apps.calls().is_empty(), "o sistema não pode nem ser chamado");
+    assert_eq!(
+        code(call(&b, "app_open", json!({ "target": "Terminal" }))),
+        ErrorCode::PermissionDenied
+    );
+    assert!(
+        b.apps.calls().is_empty(),
+        "o sistema não pode nem ser chamado"
+    );
 }
 
 #[test]
 fn closing_app_that_user_did_not_release_is_denied() {
     let b = bench();
-    assert_eq!(code(call(&b, "app_close", json!({ "name": "Terminal" }))), ErrorCode::PermissionDenied);
+    assert_eq!(
+        code(call(&b, "app_close", json!({ "name": "Terminal" }))),
+        ErrorCode::PermissionDenied
+    );
     assert!(b.apps.calls().is_empty());
 }
 
@@ -141,8 +166,10 @@ fn opening_app_that_is_not_installed_fails() {
     let apps = Arc::new(FakeApps::new(&["Notes"], &[]));
     let mut allowed = AllowedApps::new();
     allowed.add("Photos");
-    let confirmer: Arc<dyn Confirmer> =
-        Arc::new(FixedConfirmer { answer: true, seen: std::sync::Mutex::new(Vec::new()) });
+    let confirmer: Arc<dyn Confirmer> = Arc::new(FixedConfirmer {
+        answer: true,
+        seen: std::sync::Mutex::new(Vec::new()),
+    });
     let controller: Arc<dyn AppController> = apps.clone();
     let log_dir = TempDir::new().unwrap();
     let dispatcher = Dispatcher::new(
@@ -165,7 +192,10 @@ fn opening_app_that_is_not_installed_fails() {
 #[test]
 fn closing_app_that_is_not_running_is_not_found() {
     let b = bench();
-    assert_eq!(code(call(&b, "app_close", json!({ "name": "Notes" }))), ErrorCode::NotFound);
+    assert_eq!(
+        code(call(&b, "app_close", json!({ "name": "Notes" }))),
+        ErrorCode::NotFound
+    );
     assert!(b.apps.calls().is_empty());
 }
 
@@ -191,8 +221,14 @@ fn closing_running_app_is_graceful_then_forced_only_when_asked() {
 fn paused_app_actions_never_reach_the_platform() {
     let b = bench();
     b.pause.set_paused(true);
-    assert_eq!(code(call(&b, "app_open", json!({ "target": "Notes" }))), ErrorCode::Paused);
-    assert_eq!(code(call(&b, "app_close", json!({ "name": "Safari" }))), ErrorCode::Paused);
+    assert_eq!(
+        code(call(&b, "app_open", json!({ "target": "Notes" }))),
+        ErrorCode::Paused
+    );
+    assert_eq!(
+        code(call(&b, "app_close", json!({ "name": "Safari" }))),
+        ErrorCode::Paused
+    );
     assert_eq!(code(call(&b, "app_list", json!({}))), ErrorCode::Paused);
     assert!(b.apps.calls().is_empty());
 }
@@ -229,25 +265,47 @@ fn dangerous_urls_are_refused_before_confirmation() {
         "data:text/html,<script>x</script>",
     ] {
         assert_eq!(
-            code(call(&b, "app_open", json!({ "target": bad, "kind": "url" }))),
+            code(call(
+                &b,
+                "app_open",
+                json!({ "target": bad, "kind": "url" })
+            )),
             ErrorCode::InvalidParams,
             "{bad}"
         );
     }
     assert!(b.apps.calls().is_empty());
-    assert!(b.confirmations.seen.lock().unwrap().is_empty(), "nem chega a perguntar");
+    assert!(
+        b.confirmations.seen.lock().unwrap().is_empty(),
+        "nem chega a perguntar"
+    );
 }
 
 #[test]
 fn opening_url_asks_confirmation_and_respects_decline() {
     let b = bench();
-    call(&b, "app_open", json!({ "target": "https://exemplo.com/a?b=1", "kind": "url" })).unwrap();
-    assert_eq!(b.confirmations.seen.lock().unwrap()[0].action, ConfirmAction::OpenUrl);
-    assert_eq!(b.apps.calls(), vec!["url:https://exemplo.com/a?b=1".to_string()]);
+    call(
+        &b,
+        "app_open",
+        json!({ "target": "https://exemplo.com/a?b=1", "kind": "url" }),
+    )
+    .unwrap();
+    assert_eq!(
+        b.confirmations.seen.lock().unwrap()[0].action,
+        ConfirmAction::OpenUrl
+    );
+    assert_eq!(
+        b.apps.calls(),
+        vec!["url:https://exemplo.com/a?b=1".to_string()]
+    );
 
     let declined = bench_with_confirmation(false);
     assert_eq!(
-        code(call(&declined, "app_open", json!({ "target": "https://exemplo.com", "kind": "url" }))),
+        code(call(
+            &declined,
+            "app_open",
+            json!({ "target": "https://exemplo.com", "kind": "url" })
+        )),
         ErrorCode::UserDeclined
     );
     assert!(declined.apps.calls().is_empty());
@@ -260,20 +318,37 @@ fn executable_files_are_never_opened_even_inside_released_folder() {
     fs::write(b.root.join("run.sh"), "x").unwrap();
     fs::write(b.root.join("setup.EXE"), "x").unwrap();
 
-    let ok = call(&b, "app_open", json!({ "target": inside(&b, "doc.pdf"), "kind": "path" })).unwrap();
+    let ok = call(
+        &b,
+        "app_open",
+        json!({ "target": inside(&b, "doc.pdf"), "kind": "path" }),
+    )
+    .unwrap();
     assert_eq!(ok["opened"], true);
 
     assert_eq!(
-        code(call(&b, "app_open", json!({ "target": inside(&b, "run.sh"), "kind": "path" }))),
+        code(call(
+            &b,
+            "app_open",
+            json!({ "target": inside(&b, "run.sh"), "kind": "path" })
+        )),
         ErrorCode::PermissionDenied
     );
     assert_eq!(
-        code(call(&b, "app_open", json!({ "target": inside(&b, "setup.EXE"), "kind": "path" }))),
+        code(call(
+            &b,
+            "app_open",
+            json!({ "target": inside(&b, "setup.EXE"), "kind": "path" })
+        )),
         ErrorCode::PermissionDenied
     );
     // Fora da pasta liberada também não, mesmo sendo PDF.
     assert_eq!(
-        code(call(&b, "app_open", json!({ "target": "/etc/hosts", "kind": "path" }))),
+        code(call(
+            &b,
+            "app_open",
+            json!({ "target": "/etc/hosts", "kind": "path" })
+        )),
         ErrorCode::PermissionDenied
     );
     assert_eq!(b.apps.calls().len(), 1);
@@ -286,11 +361,21 @@ fn executable_files_are_never_opened_even_inside_released_folder() {
 #[test]
 fn unknown_tool_and_unknown_param_return_standard_codes() {
     let b = bench();
-    assert_eq!(code(call(&b, "file_delete", json!({}))), ErrorCode::UnsupportedTool);
     assert_eq!(
-        code(call(&b, "file_read", json!({ "path": inside(&b, "a"), "extra": 1 }))),
+        code(call(&b, "file_delete", json!({}))),
+        ErrorCode::UnsupportedTool
+    );
+    assert_eq!(
+        code(call(
+            &b,
+            "file_read",
+            json!({ "path": inside(&b, "a"), "extra": 1 })
+        )),
         ErrorCode::InvalidParams
     );
-    assert_eq!(code(call(&b, "app_open", json!({}))), ErrorCode::InvalidParams);
+    assert_eq!(
+        code(call(&b, "app_open", json!({}))),
+        ErrorCode::InvalidParams
+    );
     assert!(b.apps.calls().is_empty());
 }

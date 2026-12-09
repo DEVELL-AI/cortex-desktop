@@ -34,7 +34,15 @@ fn tls_config_builds_with_explicit_provider() {
 #[test]
 fn frame_under_limit_passes_untouched() {
     let frame = response_ok("req-aaaa0001", Tool::AppList, json!({ "a": 1 }));
-    assert_eq!(fit_frame("req-aaaa0001", Some(Tool::AppList), frame.clone(), MAX_FRAME_BYTES), frame);
+    assert_eq!(
+        fit_frame(
+            "req-aaaa0001",
+            Some(Tool::AppList),
+            frame.clone(),
+            MAX_FRAME_BYTES
+        ),
+        frame
+    );
 }
 
 #[test]
@@ -45,7 +53,10 @@ fn frame_over_limit_becomes_standard_too_large() {
     let value: Value = serde_json::from_str(&fitted).unwrap();
     assert_eq!(value["id"], "req-aaaa0002");
     assert_eq!(value["payload"]["ok"], false);
-    assert_eq!(value["payload"]["error"]["code"], ErrorCode::TooLarge.as_str());
+    assert_eq!(
+        value["payload"]["error"]["code"],
+        ErrorCode::TooLarge.as_str()
+    );
     assert!(fitted.len() <= 1_000);
 }
 
@@ -63,7 +74,10 @@ fn backoff_grows_and_saturates() {
     let delays: Vec<u64> = (0..9).map(|_| b.next_delay(1.0).as_secs()).collect();
     assert_eq!(delays, vec![1, 2, 4, 8, 16, 32, 60, 60, 60]);
     for _ in 0..500 {
-        assert!(b.next_delay(1.0) <= Duration::from_secs(60), "nunca passa do teto");
+        assert!(
+            b.next_delay(1.0) <= Duration::from_secs(60),
+            "nunca passa do teto"
+        );
     }
 }
 

@@ -62,7 +62,9 @@ pub fn valid_app_name(name: &str) -> bool {
     !trimmed.is_empty()
         && trimmed.chars().count() <= 256
         && !trimmed.starts_with('-')
-        && !trimmed.chars().any(|c| c.is_control() || c == '/' || c == '\\')
+        && !trimmed
+            .chars()
+            .any(|c| c.is_control() || c == '/' || c == '\\')
 }
 
 /// Apps que o usuário liberou para abrir e fechar. Tudo fora da lista é negado.
@@ -182,7 +184,10 @@ impl AppController for FakeApps {
         if !inner.installed.iter().any(|n| normalize_app_name(n) == key) {
             return Err(AppError::NotFound);
         }
-        let already = inner.running.iter().any(|r| normalize_app_name(&r.name) == key);
+        let already = inner
+            .running
+            .iter()
+            .any(|r| normalize_app_name(&r.name) == key);
         if inner.open_verifies && !already {
             inner.running.push(RunningApp {
                 name: name.to_owned(),
@@ -204,7 +209,10 @@ impl AppController for FakeApps {
 
     fn close_app(&self, name: &str, force: bool) -> Result<(), AppError> {
         let mut inner = self.lock();
-        inner.calls.push(format!("close:{name}:{}", if force { "force" } else { "soft" }));
+        inner.calls.push(format!(
+            "close:{name}:{}",
+            if force { "force" } else { "soft" }
+        ));
         if force || inner.graceful_works {
             let key = normalize_app_name(name);
             inner.running.retain(|r| normalize_app_name(&r.name) != key);
@@ -245,7 +253,10 @@ mod tests {
     fn normalize_strips_suffix_and_case() {
         assert_eq!(normalize_app_name("  Safari.APP "), "safari");
         assert_eq!(normalize_app_name("Chrome.exe"), "chrome");
-        assert_eq!(normalize_app_name("Visual Studio Code"), "visual studio code");
+        assert_eq!(
+            normalize_app_name("Visual Studio Code"),
+            "visual studio code"
+        );
     }
 
     #[test]

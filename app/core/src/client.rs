@@ -74,7 +74,9 @@ pub enum Status {
     Connecting,
     Connected,
     /// Esperando para tentar de novo (segundos).
-    WaitingRetry { secs: u64 },
+    WaitingRetry {
+        secs: u64,
+    },
     NeedsPairing(PairingReason),
     /// O servidor fala outra versão do protocolo: atualizar o app.
     UpdateRequired,
@@ -118,14 +120,18 @@ pub fn native_tls_config() -> Result<Arc<rustls::ClientConfig>, ClientError> {
         let _ = roots.add(cert);
     }
     if roots.is_empty() {
-        return Err(ClientError::Tls("nenhum certificado raiz do sistema encontrado".into()));
+        return Err(ClientError::Tls(
+            "nenhum certificado raiz do sistema encontrado".into(),
+        ));
     }
     tls_config_from_roots(roots)
 }
 
 /// Monta o `ClientConfig` com o provedor `ring` explícito (sem depender de
 /// provedor global) e verificação de certificado e de nome SEMPRE ligada.
-pub fn tls_config_from_roots(roots: RootCertStore) -> Result<Arc<rustls::ClientConfig>, ClientError> {
+pub fn tls_config_from_roots(
+    roots: RootCertStore,
+) -> Result<Arc<rustls::ClientConfig>, ClientError> {
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let config = rustls::ClientConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()
@@ -145,7 +151,10 @@ pub fn fit_frame(id: &str, tool: Option<Tool>, frame: String, max_bytes: usize) 
     protocol::response_err(
         id,
         tool,
-        &ToolError::new(ErrorCode::TooLarge, "a resposta passou do limite de tamanho do quadro"),
+        &ToolError::new(
+            ErrorCode::TooLarge,
+            "a resposta passou do limite de tamanho do quadro",
+        ),
     )
 }
 
@@ -316,7 +325,12 @@ impl Client {
             if self.is_shutdown() {
                 return None;
             }
-            if let Some(code) = self.pairing.lock().unwrap_or_else(|p| p.into_inner()).take() {
+            if let Some(code) = self
+                .pairing
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .take()
+            {
                 return Some(Auth::PairingCode(code));
             }
             match self.vault.load() {
@@ -325,8 +339,17 @@ impl Client {
                 }
                 Ok(Some(stored)) => {
                     // A-1: token de outro host (ou sem host) nunca é enviado.
-                    let gravado = if stored.host().is_empty() { "sem host" } else { stored.host() };
-                    self.note(Level::Warn, &format!("token guardado é de outro servidor ({gravado}); peço pareamento novo"));
+                    let gravado = if stored.host().is_empty() {
+                        "sem host"
+                    } else {
+                        stored.host()
+                    };
+                    self.note(
+                        Level::Warn,
+                        &format!(
+                            "token guardado é de outro servidor ({gravado}); peço pareamento novo"
+                        ),
+                    );
                     self.emit(Status::NeedsPairing(reason));
                     tokio::select! {
                         _ = self.pairing_notify.notified() => {}
@@ -341,7 +364,10 @@ impl Client {
                     }
                 }
                 Err(error) => {
-                    self.note(Level::Error, &format!("cofre do token indisponível: {error}"));
+                    self.note(
+                        Level::Error,
+                        &format!("cofre do token indisponível: {error}"),
+                    );
                     self.emit(Status::VaultFailed);
                     tokio::select! {
                         _ = tokio::time::sleep(Duration::from_secs(10)) => {}
@@ -362,7 +388,9 @@ impl Client {
                 break;
             }
             let mut restart_rx = self.restart_tx.subscribe();
-            let Some(auth) = self.pick_auth(reason).await else { break };
+            let Some(auth) = self.pick_auth(reason).await else {
+                break;
+            };
             let using_pairing = matches!(auth, Auth::PairingCode(_));
             let pairing_copy = match &auth {
                 Auth::PairingCode(code) => Some(code.clone()),
@@ -395,7 +423,9 @@ impl Client {
                         Disposition::RetryAfter(d) => d,
                         _ => backoff.next_delay(clock_jitter()),
                     };
-                    self.emit(Status::WaitingRetry { secs: delay.as_secs().max(1) });
+                    self.emit(Status::WaitingRetry {
+                        secs: delay.as_secs().max(1),
+                    });
                     if self.sleep_or_wake(delay, &mut restart_rx).await {
                         break;
                     }
@@ -414,12 +444,18 @@ impl Client {
                     }
                 }
                 Disposition::UpdateRequired => {
-                    self.note(Level::Error, "versão do protocolo incompatível: atualize o app");
+                    self.note(
+                        Level::Error,
+                        "versão do protocolo incompatível: atualize o app",
+                    );
                     self.emit(Status::UpdateRequired);
                     return;
                 }
                 Disposition::Stop => {
-                    self.note(Level::Warn, "outra conexão deste dispositivo assumiu; parando");
+                    self.note(
+                        Level::Warn,
+                        "outra conexão deste dispositivo assumiu; parando",
+                    );
                     self.emit(Status::Replaced);
                     return;
                 }
@@ -428,7 +464,11 @@ impl Client {
         self.emit(Status::Stopped);
     }
 
-    async fn connect_and_serve(&self, auth: &Auth, restart_rx: watch::Receiver<u64>) -> SessionOutcome {
+    async fn connect_and_serve(
+        &self,
+        auth: &Auth,
+        restart_rx: watch::Receiver<u64>,
+    ) -> SessionOutcome {
         let url = match Url::parse(&self.settings.server_url) {
             Ok(url) => url,
             Err(_) => return SessionOutcome::early(Disposition::Retry),
@@ -440,15 +480,24 @@ impl Client {
             Some(Host::Ipv6(ip)) => ip.to_string(),
             None => return SessionOutcome::early(Disposition::Retry),
         };
-        let port = url.port_or_known_default().unwrap_or(if secure { 443 } else { 80 });
+        let port = url
+            .port_or_known_default()
+            .unwrap_or(if secure { 443 } else { 80 });
         // Só o host vai para o log: o caminho da URL pode ser sensível.
         self.note(Level::Info, &format!("conectando a {host}:{port}"));
 
-        let tcp = match tokio::time::timeout(self.settings.connect_timeout, TcpStream::connect((host.as_str(), port))).await
+        let tcp = match tokio::time::timeout(
+            self.settings.connect_timeout,
+            TcpStream::connect((host.as_str(), port)),
+        )
+        .await
         {
             Ok(Ok(tcp)) => tcp,
             Ok(Err(error)) => {
-                self.note(Level::Warn, &format!("falha de rede ao conectar: {}", error.kind()));
+                self.note(
+                    Level::Warn,
+                    &format!("falha de rede ao conectar: {}", error.kind()),
+                );
                 return SessionOutcome::early(Disposition::Retry);
             }
             Err(_) => {
@@ -462,9 +511,10 @@ impl Client {
             Ok(request) => request,
             Err(_) => return SessionOutcome::early(Disposition::Retry),
         };
-        request
-            .headers_mut()
-            .insert("Sec-WebSocket-Protocol", HeaderValue::from_static(SUBPROTOCOL));
+        request.headers_mut().insert(
+            "Sec-WebSocket-Protocol",
+            HeaderValue::from_static(SUBPROTOCOL),
+        );
         let ws_config = WebSocketConfig {
             max_message_size: Some(MAX_FRAME_BYTES),
             max_frame_size: Some(MAX_FRAME_BYTES),
@@ -508,7 +558,10 @@ impl Client {
             {
                 Ok(Ok((ws, _response))) => self.serve(ws, auth, restart_rx).await,
                 Ok(Err(error)) => {
-                    self.note(Level::Warn, &format!("handshake recusado: {}", short_ws_error(&error)));
+                    self.note(
+                        Level::Warn,
+                        &format!("handshake recusado: {}", short_ws_error(&error)),
+                    );
                     SessionOutcome::early(Disposition::Retry)
                 }
                 Err(_) => SessionOutcome::early(Disposition::Retry),
@@ -522,7 +575,10 @@ impl Client {
             {
                 Ok(Ok((ws, _response))) => self.serve(ws, auth, restart_rx).await,
                 Ok(Err(error)) => {
-                    self.note(Level::Warn, &format!("handshake recusado: {}", short_ws_error(&error)));
+                    self.note(
+                        Level::Warn,
+                        &format!("handshake recusado: {}", short_ws_error(&error)),
+                    );
                     SessionOutcome::early(Disposition::Retry)
                 }
                 Err(_) => SessionOutcome::early(Disposition::Retry),
@@ -530,7 +586,12 @@ impl Client {
         }
     }
 
-    async fn serve<S>(&self, ws: WebSocketStream<S>, auth: &Auth, mut restart_rx: watch::Receiver<u64>) -> SessionOutcome
+    async fn serve<S>(
+        &self,
+        ws: WebSocketStream<S>,
+        auth: &Auth,
+        mut restart_rx: watch::Receiver<u64>,
+    ) -> SessionOutcome
     where
         S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
     {
@@ -559,7 +620,11 @@ impl Client {
             return SessionOutcome::early(Disposition::Retry);
         }
 
-        let welcome = match tokio::time::timeout(self.settings.hello_timeout, wait_welcome(&mut stream, using_pairing)).await
+        let welcome = match tokio::time::timeout(
+            self.settings.hello_timeout,
+            wait_welcome(&mut stream, using_pairing),
+        )
+        .await
         {
             Ok(Ok(welcome)) => welcome,
             Ok(Err(disposition)) => {
@@ -584,13 +649,19 @@ impl Client {
                 Some(token) => {
                     let stored = StoredToken::new(pair_host, token.clone());
                     if let Err(error) = self.vault.save(&stored) {
-                        self.note(Level::Error, &format!("não foi possível guardar o token: {error}"));
+                        self.note(
+                            Level::Error,
+                            &format!("não foi possível guardar o token: {error}"),
+                        );
                         finish_writer(&out_tx, writer).await;
                         let mut outcome = SessionOutcome::early(Disposition::NeedsNewPairingCode);
                         outcome.vault_failed = true;
                         return outcome;
                     }
-                    self.note(Level::Info, "pareamento concluído; token guardado no cofre do sistema");
+                    self.note(
+                        Level::Info,
+                        "pareamento concluído; token guardado no cofre do sistema",
+                    );
                 }
                 None => {
                     self.note(Level::Error, "o servidor não enviou token no pareamento");
@@ -718,7 +789,10 @@ impl Client {
         end_tx.send_replace(true);
         if disposition == Disposition::Retry && (shutdown || restart) {
             let _ = out_tx
-                .send(Message::Close(Some(CloseFrame { code: CloseCode::Normal, reason: "".into() })))
+                .send(Message::Close(Some(CloseFrame {
+                    code: CloseCode::Normal,
+                    reason: "".into(),
+                })))
                 .await;
         }
         finish_writer(&out_tx, writer).await;
@@ -733,17 +807,29 @@ impl Client {
     }
 
     /// Registra o request e o executa em tarefa própria, respeitando o limite de 4.
-    async fn start_request(&self, ctx: &RequestCtx, semaphore: &Arc<Semaphore>, request: IncomingRequest) {
+    async fn start_request(
+        &self,
+        ctx: &RequestCtx,
+        semaphore: &Arc<Semaphore>,
+        request: IncomingRequest,
+    ) {
         let tool = Tool::parse(&request.tool_name);
         let permit = match semaphore.clone().try_acquire_owned() {
             Ok(permit) => permit,
             Err(_) => {
                 // O servidor nunca deveria passar de 4; se passar, recusa em vez de enfileirar sem limite.
                 self.dispatcher.log_abort(&request, ErrorCode::Internal);
-                let error = ToolError::new(ErrorCode::Internal, "limite de requests simultâneos atingido");
+                let error = ToolError::new(
+                    ErrorCode::Internal,
+                    "limite de requests simultâneos atingido",
+                );
                 let _ = ctx
                     .out
-                    .send(Message::Text(protocol::response_err(&request.id, tool, &error)))
+                    .send(Message::Text(protocol::response_err(
+                        &request.id,
+                        tool,
+                        &error,
+                    )))
                     .await;
                 return;
             }
@@ -797,7 +883,10 @@ async fn handle_request(
         _ = wait_paused(pause_rx) => Verdict::Aborted(ErrorCode::Cancelled),
         _ = wait_flag(ctx.end_rx.clone()) => Verdict::Ended,
     };
-    ctx.inflight.lock().unwrap_or_else(|p| p.into_inner()).remove(&req.id);
+    ctx.inflight
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .remove(&req.id);
 
     let (frame, target, error_code) = match verdict {
         Verdict::Done(report) => match report.outcome {
@@ -839,7 +928,11 @@ async fn handle_request(
         Verdict::Failed => {
             ctx.dispatcher.log_abort(&req, ErrorCode::Internal);
             (
-                protocol::response_err(&req.id, tool, &ToolError::new(ErrorCode::Internal, "falha interna")),
+                protocol::response_err(
+                    &req.id,
+                    tool,
+                    &ToolError::new(ErrorCode::Internal, "falha interna"),
+                ),
                 None,
                 Some(ErrorCode::Internal),
             )
@@ -853,9 +946,13 @@ async fn handle_request(
         return;
     }
     // Linha de log para o dashboard: só metadados, nunca conteúdo.
-    if let Some(event) =
-        protocol::event_action_log(&req.id, tool, req.requester.as_deref(), target.as_deref(), error_code)
-    {
+    if let Some(event) = protocol::event_action_log(
+        &req.id,
+        tool,
+        req.requester.as_deref(),
+        target.as_deref(),
+        error_code,
+    ) {
         let _ = ctx.out.send(Message::Text(event)).await;
     }
 }
@@ -871,7 +968,11 @@ where
             Some(Ok(Message::Text(text))) => match protocol::parse_inbound(&text) {
                 Ok(Inbound::Welcome(welcome)) => return Ok(welcome),
                 Ok(Inbound::Error(error)) => {
-                    return Err(classify_server_error(&error.code, using_pairing, error.retry_after_s))
+                    return Err(classify_server_error(
+                        &error.code,
+                        using_pairing,
+                        error.retry_after_s,
+                    ))
                 }
                 Ok(Inbound::Revoked) => return Err(Disposition::ClearTokenAndPair),
                 Err(ParseError::UnsupportedVersion) => return Err(Disposition::UpdateRequired),
@@ -879,7 +980,9 @@ where
                 _ => {}
             },
             Some(Ok(Message::Close(frame))) => {
-                let code = frame.map(|f| u16::from(f.code)).unwrap_or(close_code::NORMAL);
+                let code = frame
+                    .map(|f| u16::from(f.code))
+                    .unwrap_or(close_code::NORMAL);
                 return Err(classify_close_code(code, using_pairing));
             }
             Some(Ok(Message::Binary(_))) => return Err(Disposition::Retry),
@@ -892,9 +995,15 @@ where
 async fn finish_writer(out_tx: &mpsc::Sender<Message>, mut writer: tokio::task::JoinHandle<()>) {
     // O quadro Close encerra o escritor depois de esvaziar a fila; prazo curto de segurança.
     let _ = out_tx
-        .send(Message::Close(Some(CloseFrame { code: CloseCode::Normal, reason: "".into() })))
+        .send(Message::Close(Some(CloseFrame {
+            code: CloseCode::Normal,
+            reason: "".into(),
+        })))
         .await;
-    if tokio::time::timeout(Duration::from_secs(2), &mut writer).await.is_err() {
+    if tokio::time::timeout(Duration::from_secs(2), &mut writer)
+        .await
+        .is_err()
+    {
         writer.abort();
     }
 }
@@ -919,14 +1028,22 @@ mod tests {
 
     #[test]
     fn small_frames_pass_through() {
-        let frame = protocol::response_ok("req-aaaa0001", Tool::AppList, serde_json::json!({"a": 1}));
-        assert_eq!(fit_frame("req-aaaa0001", Some(Tool::AppList), frame.clone(), 10_000), frame);
+        let frame =
+            protocol::response_ok("req-aaaa0001", Tool::AppList, serde_json::json!({"a": 1}));
+        assert_eq!(
+            fit_frame("req-aaaa0001", Some(Tool::AppList), frame.clone(), 10_000),
+            frame
+        );
     }
 
     #[test]
     fn oversized_response_becomes_too_large() {
         let big = "x".repeat(5_000);
-        let frame = protocol::response_ok("req-aaaa0001", Tool::FileRead, serde_json::json!({ "content": big }));
+        let frame = protocol::response_ok(
+            "req-aaaa0001",
+            Tool::FileRead,
+            serde_json::json!({ "content": big }),
+        );
         let fitted = fit_frame("req-aaaa0001", Some(Tool::FileRead), frame, 1_000);
         let value: Value = serde_json::from_str(&fitted).unwrap();
         assert_eq!(value["id"], "req-aaaa0001");
@@ -971,7 +1088,12 @@ mod tests {
         };
         let sink: StatusSink = Arc::new(|_| {});
         let vault: Arc<dyn TokenVault> = Arc::new(MemoryVault::new());
-        for url in ["ws://exemplo.com/desktop", "http://exemplo.com", "wss://", "ws://127.0.0.1.exemplo.com"] {
+        for url in [
+            "ws://exemplo.com/desktop",
+            "http://exemplo.com",
+            "wss://",
+            "ws://127.0.0.1.exemplo.com",
+        ] {
             let result = Client::new(
                 ClientSettings::new(url, device.clone()),
                 vault.clone(),
@@ -1001,13 +1123,18 @@ mod tests {
         tokio::task::yield_now().await;
         assert!(!waiter.is_finished());
         tx.send_replace(true);
-        tokio::time::timeout(Duration::from_secs(1), waiter).await.unwrap().unwrap();
+        tokio::time::timeout(Duration::from_secs(1), waiter)
+            .await
+            .unwrap()
+            .unwrap();
     }
 
     #[tokio::test]
     async fn wait_flag_fires_even_if_already_set() {
         let (tx, rx) = watch::channel(false);
         tx.send_replace(true);
-        tokio::time::timeout(Duration::from_secs(1), wait_flag(rx)).await.unwrap();
+        tokio::time::timeout(Duration::from_secs(1), wait_flag(rx))
+            .await
+            .unwrap();
     }
 }

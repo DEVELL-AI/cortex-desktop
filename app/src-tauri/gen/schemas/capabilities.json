@@ -1,0 +1,1 @@
+{"default":{"identifier":"default","description":"Permissoes minimas da janela principal: nada de shell, HTTP, fs direto ou dialogo aberto. Todo acesso a disco e a apps passa pelos comandos Rust do app, que aplicam as permissoes de pastas liberadas.","local":true,"windows":["main"],"permissions":["core:default","dialog:allow-open"]}}

@@ -81,11 +81,10 @@ pub fn set_server_url(app: AppHandle, url: String) -> Result<Value, String> {
 pub fn submit_pairing_code(app: AppHandle, code: String) -> Result<Value, String> {
     let cliente = {
         let estado = app.state::<AppState>();
-        estado
-            .client
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .clone()
+        let guarda = estado.client.lock().unwrap_or_else(|p| p.into_inner());
+        let copia = guarda.clone();
+        drop(guarda);
+        copia
     };
     let cliente = cliente.ok_or_else(|| "defina o endereço do servidor primeiro".to_string())?;
     cliente

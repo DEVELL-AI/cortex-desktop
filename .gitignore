@@ -5,3 +5,4 @@ __pycache__/
 *.pyc
 .DS_Store
 .write_test
+target-linux/

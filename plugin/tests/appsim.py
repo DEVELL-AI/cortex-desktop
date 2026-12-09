@@ -63,6 +63,9 @@ async def drain(ws, timeout=5):
             msgs.append(json.loads(await asyncio.wait_for(ws.recv(), timeout)))
     except ConnectionClosed as e:
         return msgs, (e.rcvd.code if e.rcvd else None)
+    except (asyncio.TimeoutError, TimeoutError):
+        # Sem fechamento dentro do timeout: devolve o que chegou e None como código.
+        return msgs, None
 
 
 def spawn_drain(ws):

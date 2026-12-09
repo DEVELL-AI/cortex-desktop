@@ -1,6 +1,6 @@
 # Cortex Desktop Protocol v1
 
-Rascunho do contrato entre o app Cortex Desktop (cliente) e o plugin "Computador local" (servidor). O formato das mensagens está em `schema.json` (JSON Schema 2020-12). Este documento traz as regras que o schema não expressa.
+Contrato entre o app Cortex Desktop (cliente) e o plugin "Computador local" (servidor). O formato das mensagens está em `schema.json` (JSON Schema 2020-12). Este documento traz as regras que o schema não expressa.
 
 ## 1. Transporte e handshake
 

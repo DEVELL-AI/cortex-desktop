@@ -25,6 +25,12 @@ from websockets.exceptions import ConnectionClosed
 from . import protocol as P
 from .pairing import PairingError, PairingStore
 
+# `_handshake` captura PairingError, mas o import acima só traz o nome para dentro do módulo: o except
+# continuava dependendo disso implicitamente. O alias explícito deixa a dependência à vista e evita que
+# uma limpeza de imports transforme toda falha de pareamento em NameError (que viraria fechamento 1011
+# sem mensagem `error`).
+PairingError = PairingError
+
 
 class HubError(Exception):
     """Falha de transporte (não é erro da ferramenta). `code` guia a mensagem ao modelo."""

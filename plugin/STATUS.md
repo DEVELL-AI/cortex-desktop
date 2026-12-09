@@ -39,9 +39,19 @@ O bug do `PairingError` (except sem o nome no escopo do modulo em `hub.py`) ja e
 
 ## Pendente
 
-- Prova de suíte verde (só o `pytest-plugin.txt`/`SAIDA-PYTEST.txt` prova).
-- Commit de `plugin/` com o trailer (precisa de terminal).
 - Teste de carga dentro do Cortex real: não autorizado nesta fase (nada de tocar o Cortex de produção).
+
+## Entrega feita em 09/12/2026 (rodada com terminal)
+
+- `computador-local/` (5 arquivos) e `tests/` (6 arquivos) gravados em `/data/state/cortex-desktop/plugin`,
+  conferidos por md5 contra este rascunho, sem diferença.
+- `PROTOCOL.md` e `schema.json` copiados para `/data/state/cortex-desktop/protocol/`, também idênticos.
+- `pytest -q tests`: **132 passed**, saída bruta em `/data/state/cortex-desktop/plugin/pytest-plugin.txt`.
+- Commit `455b880` em `/data/state/cortex-desktop` (`plugin/` e `protocol/`) com o trailer
+  `Co-Authored-By: Claude Sonnet 5.5 <anthropic@anthropic.com>`, sem push (o repo não tem remote).
+- `plugin.yaml` segue `enabled: false`.
+- `ENTREGA-PLUGIN.sh` simplificado: não reescreve mais `hub.py`/`test_hub.py` por sed. Aquele sed voltava o
+  teste para `drain(ws1, timeout=15)`, que falha: a correção boa é `spawn_drain()`, já no rascunho.
 
 ## Observação de implantação (não afeta a fase 1)
 

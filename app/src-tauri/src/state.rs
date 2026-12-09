@@ -3,6 +3,10 @@
 //! Uma única instância vive no `AppHandle` (Tauri `manage`). A bandeja, a janela
 //! e o laço de conexão leem e escrevem nesta mesma instância: pausa, pastas e
 //! apps liberados nunca divergem entre a tela e o que o servidor pode fazer.
+//!
+//! Regra de dependência deste módulo com o núcleo: só API que existe em
+//! `cortex-desktop-core`. O que não existe no núcleo (nome do computador, locale
+//! do sistema) fica aqui, no shell.
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, RwLock};
@@ -43,10 +47,7 @@ pub struct AppState {
 impl AppState {
     /// Idioma da interface.
     pub fn language(&self) -> Language {
-        self.config
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .language
+        self.config.lock().unwrap_or_else(|p| p.into_inner()).language
     }
 
     /// Diz se o app está pausado.
@@ -54,13 +55,31 @@ impl AppState {
         self.pause.is_paused()
     }
 
+    /// Rótulo do estado da conexão, no idioma atual.
+    pub fn status_text(&self, idioma: Language) -> &'static str {
+        let status = self.status.lock().unwrap_or_else(|p| p.into_inner()).clone();
+        i18n::status_label(idioma, &status)
+    }
+
+    /// Escreve um erro do shell no log local (sem segredo, modo mensagem).
+    pub fn note_error(&self, message: &str) {
+        let _ = self.log.append(Level::Error, message);
+    }
+
+    /// Últimas linhas do registro local.
+    pub fn tail_log(&self, linhas: usize) -> Vec<String> {
+        self.log.tail(linhas).unwrap_or_default()
+    }
+
+    /// Grava a configuração no disco.
+    pub fn save_config(&self) -> Result<(), String> {
+        let conf = self.config.lock().unwrap_or_else(|p| p.into_inner()).clone();
+        conf.save(&self.config_path).map_err(|e| e.to_string())
+    }
+
     /// Retrato do estado para a interface (tudo que a janela mostra).
     pub fn snapshot(&self) -> Value {
-        let conf = self
-            .config
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .clone();
+        let conf = self.config.lock().unwrap_or_else(|p| p.into_inner()).clone();
         let pastas: Vec<String> = self
             .perms
             .read()
@@ -75,16 +94,12 @@ impl AppState {
             .unwrap_or_else(|p| p.into_inner())
             .names()
             .to_vec();
-        let status = self
-            .status
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .clone();
+        let status = self.status.lock().unwrap_or_else(|p| p.into_inner()).clone();
         json!({
             "status": status_json(&status),
             "status_label": i18n::status_label(conf.language, &status),
             "paused": self.pause.is_paused(),
-            "language": conf.language,
+            "language": match conf.language { Language::PtBr => "pt-BR", Language::En => "en" },
             "server_url": conf.server_url,
             "folders": pastas,
             "apps": apps,
@@ -95,21 +110,6 @@ impl AppState {
             },
             "log": self.tail_log(60),
         })
-    }
-
-    /// Últimas linhas do registro local.
-    pub fn tail_log(&self, linhas: usize) -> Vec<String> {
-        self.log.tail(linhas).unwrap_or_default()
-    }
-
-    /// Grava a configuração no disco.
-    pub fn save_config(&self) -> Result<(), String> {
-        let conf = self
-            .config
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .clone();
-        conf.save(&self.config_path).map_err(|e| e.to_string())
     }
 }
 
@@ -155,12 +155,8 @@ pub fn boot(app: &AppHandle) -> Result<AppState, String> {
         3,
     ));
     let pause = PauseState::new(conf.paused);
-    let perms = Arc::new(RwLock::new(FolderPermissions::from_saved(
-        conf.folders.iter().cloned(),
-    )));
-    let apps = Arc::new(RwLock::new(AllowedApps::from_saved(
-        conf.apps.iter().cloned(),
-    )));
+    let perms = Arc::new(RwLock::new(FolderPermissions::from_saved(conf.folders.iter().cloned())));
+    let apps = Arc::new(RwLock::new(AllowedApps::from_saved(conf.apps.iter().cloned())));
     let vault: Arc<dyn TokenVault> = Arc::new(SystemVault::new());
 
     let confirmer = Arc::new(ShellConfirmer::new(app.clone()));
@@ -176,7 +172,7 @@ pub fn boot(app: &AppHandle) -> Result<AppState, String> {
 
     let device = DeviceInfo {
         name: nome_do_computador(),
-        os: cortex_desktop_core::protocol::current_os().to_string(),
+        os: std::env::consts::OS.to_string(),
         app_version: env!("CARGO_PKG_VERSION").to_string(),
         locale: match conf.language {
             Language::PtBr => "pt-BR".to_string(),
@@ -202,20 +198,12 @@ pub fn boot(app: &AppHandle) -> Result<AppState, String> {
 /// (Re)inicia a conexão com o servidor conforme a configuração atual.
 pub fn restart_client(app: &AppHandle) {
     let estado = app.state::<AppState>();
-    let anterior = estado
-        .client
-        .lock()
-        .unwrap_or_else(|p| p.into_inner())
-        .take();
+    let anterior = estado.client.lock().unwrap_or_else(|p| p.into_inner()).take();
     if let Some(cliente) = anterior {
         cliente.shutdown();
     }
 
-    let conf = estado
-        .config
-        .lock()
-        .unwrap_or_else(|p| p.into_inner())
-        .clone();
+    let conf = estado.config.lock().unwrap_or_else(|p| p.into_inner()).clone();
     if conf.server_url.is_empty() {
         *estado.status.lock().unwrap_or_else(|p| p.into_inner()) =
             Status::NeedsPairing(PairingReason::FirstRun);
@@ -234,10 +222,7 @@ pub fn restart_client(app: &AppHandle) {
     ) {
         Ok(c) => c,
         Err(e) => {
-            estado
-                .log
-                .append(Level::Error, &format!("[ligacao] {e}"))
-                .ok();
+            estado.note_error(&format!("[conexao] {e}"));
             *estado.status.lock().unwrap_or_else(|p| p.into_inner()) = Status::VaultFailed;
             emit_status(app);
             return;
@@ -249,10 +234,7 @@ pub fn restart_client(app: &AppHandle) {
     std::thread::Builder::new()
         .name("cortex-desktop-conexao".into())
         .spawn(move || {
-            let rt = match tokio::runtime::Builder::new_multi_thread()
-                .enable_all()
-                .build()
-            {
+            let rt = match tokio::runtime::Builder::new_multi_thread().enable_all().build() {
                 Ok(rt) => rt,
                 Err(e) => {
                     eprintln!("sem runtime tokio: {e}");
@@ -273,9 +255,12 @@ fn status_sink(app: &AppHandle, status: Arc<Mutex<Status>>) -> StatusSink {
             .try_state::<AppState>()
             .map(|estado| estado.language())
             .unwrap_or(Language::PtBr);
-        // A tela inicial do Mac mostra o app sem ícone colorido: texto curto na bandeja.
-        if let Some(bandeja) = handle.tray_by_id("main") {
-            let texto = format!("Cortex Desktop: {}", i18n::status_label(idioma, &novo));
+        if let Some(bandeja) = handle.tray_by_id(crate::tray::TRAY_ID) {
+            let texto = format!(
+                "{}: {}",
+                i18n::texts(idioma).app_name,
+                i18n::status_label(idioma, &novo)
+            );
             let _ = bandeja.set_tooltip(Some(&texto));
         }
         let _ = handle.emit("status", status_json(&novo));
@@ -285,11 +270,7 @@ fn status_sink(app: &AppHandle, status: Arc<Mutex<Status>>) -> StatusSink {
 /// Reemite o status atual para a interface.
 pub fn emit_status(app: &AppHandle) {
     if let Some(estado) = app.try_state::<AppState>() {
-        let status = estado
-            .status
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .clone();
+        let status = estado.status.lock().unwrap_or_else(|p| p.into_inner()).clone();
         let _ = app.emit("status", status_json(&status));
     }
 }
@@ -310,7 +291,7 @@ fn locale_do_sistema() -> String {
     }
 }
 
-/// Nome do computador, como o usuário reconhece na bandeja.
+/// Nome do computador, como o usuário reconhece no dashboard.
 fn nome_do_computador() -> String {
     for chave in ["COMPUTERNAME", "HOSTNAME"] {
         if let Ok(valor) = std::env::var(chave) {

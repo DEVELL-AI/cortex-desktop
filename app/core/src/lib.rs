@@ -7,6 +7,7 @@
 
 pub mod apps;
 pub mod backoff;
+pub mod client_state_machine;
 pub mod client;
 pub mod config;
 pub mod handlers;
@@ -16,5 +17,6 @@ pub mod pause;
 pub mod permissions;
 pub mod platform;
 pub mod protocol;
+pub mod sanitize;
 pub mod session;
 pub mod vault;

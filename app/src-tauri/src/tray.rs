@@ -1,29 +1,76 @@
 //! Bandeja do sistema: menu, ícone e atalho para a janela.
 //!
 //! A bandeja é a cara do app: com a janela fechada é por ela que o usuário vê o
-//! estado, pausa, abre o registro e sai. O menu é remontado quando o idioma ou a
-//! pausa mudam, por isso `rebuild`.
+//! estado, pausa, abre o registro e sai. O menu é remontado quando o idioma ou
+//! a pausa mudam, por isso `rebuild`.
 
 use cortex_desktop_core::config::Language;
-use tauri::menu::{Menu, MenuItem};
+use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager};
 
 use crate::i18n;
 use crate::state::AppState;
 
+/// Identificador da bandeja (usado para trocar o tooltip do estado).
+pub const TRAY_ID: &str = "main";
+
+/// Rótulo do tooltip: nome do app e estado atual da conexão.
+fn tooltip(app: &AppHandle, idioma: Language) -> String {
+    let situacao = app.state::<AppState>().status_text(idioma);
+    format!("{}: {}", i18n::texts(idioma).app_name, situacao)
+}
+
 /// Monta a bandeja com o idioma e o estado atuais.
 pub fn build(app: &AppHandle) -> Result<(), String> {
-    let (idioma, pausado, status) = {
-        let estado = app.state::<AppState>();
-        let status = estado
-            .status
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .clone();
-        (estado.language(), estado.is_paused(), status)
-    };
+    let idioma = app.state::<AppState>().language();
+    let menu = menu_for(app, idioma)?;
+    let icone = tauri::image::Image::from_bytes(include_bytes!("../icons/32x32.png"))
+        .map_err(|e| format!("ícone da bandeja inválido: {e}"))?;
+
+    TrayIconBuilder::with_id(TRAY_ID)
+        .icon(icone)
+        .tooltip(tooltip(app, idioma))
+        .menu(&menu)
+        // Clique esquerdo abre a janela; o menu fica no clique direito.
+        .show_menu_on_left_click(false)
+        .on_menu_event(|app, evento| match evento.id().as_ref() {
+            "abrir" => show_main(app),
+            "pausa" => toggle_pause(app),
+            "registro" => open_log(app),
+            "sair" => app.exit(0),
+            _ => {}
+        })
+        .on_tray_icon_event(|bandeja, evento| {
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } = evento
+            {
+                show_main(bandeja.app_handle());
+            }
+        })
+        .build(app)
+        .map_err(|e| e.to_string())?;
+
+    Ok(())
+}
+
+/// Remonta o menu depois de mudar idioma ou pausa.
+pub fn rebuild(app: &AppHandle) -> Result<(), String> {
+    let idioma = app.state::<AppState>().language();
+    let menu = menu_for(app, idioma)?;
+    if let Some(bandeja) = app.tray_by_id(TRAY_ID) {
+        bandeja.set_menu(Some(menu)).map_err(|e| e.to_string())?;
+        let _ = bandeja.set_tooltip(Some(&tooltip(app, idioma)));
+    }
+    Ok(())
+}
+
+fn menu_for(app: &AppHandle, idioma: Language) -> Result<Menu<tauri::Wry>, String> {
     let textos = i18n::texts(idioma);
+    let pausado = app.state::<AppState>().is_paused();
 
     let abrir = MenuItem::with_id(app, "abrir", textos.show_window, true, None::<&str>)
         .map_err(|e| e.to_string())?;
@@ -39,62 +86,32 @@ pub fn build(app: &AppHandle) -> Result<(), String> {
         .map_err(|e| e.to_string())?;
     let sair = MenuItem::with_id(app, "sair", textos.quit, true, None::<&str>)
         .map_err(|e| e.to_string())?;
-    let menu =
-        Menu::with_items(app, &[&abrir, &pausa, &registro, &sair]).map_err(|e| e.to_string())?;
+    let separador = PredefinedMenuItem::separator(app).map_err(|e| e.to_string())?;
 
-    let icone = app
-        .default_window_icon()
-        .cloned()
-        .ok_or_else(|| "ícone do app não configurado".to_string())?;
-    let dica = format!("Cortex Desktop: {}", i18n::status_label(idioma, &status));
-
-    TrayIconBuilder::with_id("main")
-        .icon(icone)
-        // No Mac o ícone da bandeja é monocromático e segue o tema do sistema.
-        .icon_as_template(cfg!(target_os = "macos"))
-        .tooltip(dica)
-        .menu(&menu)
-        .show_menu_on_left_click(false)
-        .on_menu_event(|app, evento| on_menu(app, evento.id.as_ref()))
-        .on_tray_icon_event(|bandeja, evento| {
-            if let TrayIconEvent::Click {
-                button: MouseButton::Left,
-                button_state: MouseButtonState::Up,
-                ..
-            } = evento
-            {
-                show_main(bandeja.app_handle());
-            }
-        })
-        .build(app)
-        .map_err(|e| e.to_string())?;
-    Ok(())
+    Menu::with_items(app, &[&abrir, &pausa, &separador, &registro, &sair])
+        .map_err(|e| e.to_string())
 }
 
-/// Remonta a bandeja (idioma ou pausa mudaram).
-pub fn rebuild(app: &AppHandle) -> Result<(), String> {
-    app.remove_tray_by_id("main");
-    build(app)
-}
-
-/// Ações do menu da bandeja.
-fn on_menu(app: &AppHandle, id: &str) {
-    match id {
-        "abrir" => show_main(app),
-        "pausa" => {
-            let pausado = app.state::<AppState>().is_paused();
-            let _ = crate::commands::set_paused(app.clone(), !pausado);
-        }
-        "registro" => {
-            show_main(app);
-            let _ = app.emit("abrir-registro", ());
-        }
-        "sair" => app.exit(0),
-        _ => {}
+/// Vira o estado de pausa pelo menu da bandeja.
+fn toggle_pause(app: &AppHandle) {
+    let estado = app.state::<AppState>();
+    let novo = estado.pause.toggle();
+    {
+        let mut conf = estado.config.lock().unwrap_or_else(|p| p.into_inner());
+        conf.paused = novo;
     }
+    if let Err(e) = estado.save_config() {
+        estado.note_error(&e);
+    }
+    if let Some(cliente) = estado.client.lock().unwrap_or_else(|p| p.into_inner()).clone() {
+        cliente.notify_pause_changed();
+    }
+    let _ = rebuild(app);
+    // A janela se repinta sozinha ao receber o retrato novo.
+    let _ = app.emit("status", estado.snapshot());
 }
 
-/// Mostra e traz para a frente a janela principal.
+/// Abre a janela principal, se estiver escondida.
 pub fn show_main(app: &AppHandle) {
     if let Some(janela) = app.get_webview_window("main") {
         let _ = janela.show();
@@ -103,23 +120,8 @@ pub fn show_main(app: &AppHandle) {
     }
 }
 
-/// Texto do estado no idioma pedido (usado pela bandeja e pela janela).
-#[allow(dead_code)]
-pub fn rotulo_do_status(app: &AppHandle) -> String {
-    let (idioma, status) = {
-        let estado = app.state::<AppState>();
-        let status = estado
-            .status
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .clone();
-        (estado.language(), status)
-    };
-    i18n::status_label(idioma, &status)
-}
-
-/// Idioma atual, para quem monta texto fora do estado.
-#[allow(dead_code)]
-pub fn idioma(app: &AppHandle) -> Language {
-    app.state::<AppState>().language()
+/// Abre a janela já rolada até o registro local.
+fn open_log(app: &AppHandle) {
+    show_main(app);
+    let _ = app.emit("abrir-registro", ());
 }

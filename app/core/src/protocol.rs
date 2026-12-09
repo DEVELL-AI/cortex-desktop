@@ -315,9 +315,15 @@ pub fn parse_inbound(text: &str) -> Result<Inbound, ParseError> {
         "revoked" => Ok(Inbound::Revoked),
         "error" => {
             let code = str_field(p, "code").ok_or(ParseError::BadPayload("error sem code"))?;
+            if !crate::sanitize::valid_short_name(&code) {
+                return Err(ParseError::BadPayload("código de erro fora do formato"));
+            }
             Ok(Inbound::Error(ServerError {
                 code,
-                message: truncate_chars(&str_field(p, "message").unwrap_or_default(), MAX_MESSAGE_TEXT),
+                message: crate::sanitize::sanitize_label(
+                    &str_field(p, "message").unwrap_or_default(),
+                    MAX_MESSAGE_TEXT,
+                ),
                 fatal: p.get("fatal").and_then(Value::as_bool).unwrap_or(true),
                 retry_after_s: u64_field(p, "retry_after_s"),
             }))
@@ -370,6 +376,10 @@ pub fn valid_token(token: &str) -> bool {
 
 fn parse_request(id: &str, p: &Value) -> Result<IncomingRequest, ParseError> {
     let tool_name = str_field(p, "tool").ok_or(ParseError::BadPayload("request sem tool"))?;
+    // Nome de ferramenta tem formato fechado: fora disso é payload inválido.
+    if !crate::sanitize::valid_short_name(&tool_name) {
+        return Err(ParseError::BadPayload("nome de ferramenta fora do formato"));
+    }
     let params = match p.get("params") {
         Some(v) if v.is_object() => v.clone(),
         _ => return Err(ParseError::BadPayload("params precisa ser objeto")),
@@ -381,7 +391,8 @@ fn parse_request(id: &str, p: &Value) -> Result<IncomingRequest, ParseError> {
         .get("requester")
         .and_then(|r| r.get("label"))
         .and_then(Value::as_str)
-        .map(|s| truncate_chars(s, MAX_LABEL_LEN));
+        // Rótulo vem do servidor e vai para a tela: invisível vira espaço.
+        .map(|s| crate::sanitize::sanitize_label(s, MAX_LABEL_LEN));
     Ok(IncomingRequest {
         id: id.to_owned(),
         tool_name,
@@ -522,10 +533,16 @@ pub fn event_action_log(
     payload.insert("request_id".into(), Value::String(request_id.to_owned()));
     payload.insert("tool".into(), Value::String(tool.as_str().into()));
     if let Some(label) = requester {
-        payload.insert("requester".into(), Value::String(truncate_chars(label, MAX_LABEL_LEN)));
+        payload.insert(
+            "requester".into(),
+            Value::String(crate::sanitize::sanitize_label(label, MAX_LABEL_LEN)),
+        );
     }
     if let Some(target) = target {
-        payload.insert("target".into(), Value::String(truncate_chars(target, 512)));
+        payload.insert(
+            "target".into(),
+            Value::String(crate::sanitize::sanitize_label(target, 512)),
+        );
     }
     payload.insert(
         "outcome".into(),

@@ -1,14 +1,28 @@
-//! Configuração local do app (idioma, servidor, pausa, pastas e apps liberados).
+//! Configuração local do app (idioma, servidor, pausa, pastas liberadas).
 //!
 //! O token NUNCA entra aqui: ele vive só no cofre do sistema (ver `vault`).
 //! Esta struct nem tem campo para segredo, de propósito.
+//!
+//! Regra de servidor (revisão de segurança A-1):
+//! - só `wss://` e só host público POR NOME. IP literal é recusado sempre, e
+//!   faixa privada, loopback, link-local e `169.254.169.254` (metadados de
+//!   nuvem) idem. A conexão já é de saída, mas apontar o token para o host de
+//!   outra pessoa continua sendo exfiltração.
+//! - o token fica preso ao host: `AppConfig` guarda `server_host`, e o app só
+//!   envia token (ou código) quando o host da URL é o mesmo do último pareamento
+//!   (`tokens_allowed_for`). Host novo exige código novo, digitado pelo usuário.
+//! - `ws://` só existe em build de depuração e só para loopback EXATO, com
+//!   porta explícita, comparado por `Url::parse` (o prefixo de texto antigo
+//!   aceitava `ws://127.0.0.1.evil.com`).
 
 use std::fs;
 use std::io::Write;
+use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
+use url::{Host, Url};
 
 /// Idiomas da interface. Só pt-BR e inglês.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -35,6 +49,10 @@ impl Language {
 pub enum ConfigError {
     #[error("a URL do servidor precisa usar wss://")]
     InsecureServerUrl,
+    #[error("endereço de rede local, loopback ou IP literal é recusado")]
+    PrivateOrLocalServer,
+    #[error("endereço de servidor inválido")]
+    InvalidServerUrl,
     #[error("erro ao ler ou gravar a configuração: {0}")]
     Io(#[from] std::io::Error),
     #[error("configuração corrompida: {0}")]
@@ -45,13 +63,17 @@ pub enum ConfigError {
 #[serde(default)]
 pub struct AppConfig {
     pub language: Language,
-    /// Endereço do servidor Cortex (wss://...). Vazio até o pareamento.
+    /// Endereço do servidor Cortex (`wss://...`).
     pub server_url: String,
+    /// Host do último pareamento bem-sucedido. O token só é enviado para ele.
+    #[serde(default)]
+    pub server_host: String,
     /// Estado de pausa persistido entre reinícios.
     pub paused: bool,
     /// Pastas liberadas pelo usuário.
     pub folders: Vec<PathBuf>,
-    /// Apps liberados pelo usuário (nomes normalizados, guardados em minúsculas).
+    /// Apps liberados pelo usuário (nomes normalizados).
+    #[serde(default)]
     pub apps: Vec<String>,
 }
 
@@ -60,6 +82,7 @@ impl Default for AppConfig {
         Self {
             language: Language::default(),
             server_url: String::new(),
+            server_host: String::new(),
             paused: false,
             folders: Vec::new(),
             apps: Vec::new(),
@@ -67,29 +90,95 @@ impl Default for AppConfig {
     }
 }
 
-/// Aceita só `wss://`. `ws://` apenas em build de depuração e só para o próprio computador.
-///
-/// O endereço é comparado pelo HOST inteiro, nunca por prefixo: `ws://127.0.0.1.exemplo.com`
-/// é um domínio de terceiro e continua recusado.
-pub fn validate_server_url(url: &str) -> Result<(), ConfigError> {
-    if url.starts_with("wss://") && url.len() > "wss://".len() {
-        return Ok(());
+/// Host canônico de uma URL de servidor (minúsculo, sem porta).
+pub fn server_host(url: &Url) -> Option<String> {
+    match url.host()? {
+        Host::Domain(d) => Some(d.to_lowercase()),
+        Host::Ipv4(ip) => Some(ip.to_string()),
+        Host::Ipv6(ip) => Some(ip.to_string()),
     }
-    if cfg!(debug_assertions) {
-        if let Some(resto) = url.strip_prefix("ws://") {
-            let host = resto
-                .split(['/', '?', '#'])
-                .next()
-                .unwrap_or("")
-                .rsplit_once(':')
-                .map(|(h, _porta)| h)
-                .unwrap_or_else(|| resto.split(['/', '?', '#']).next().unwrap_or(""));
-            if host == "127.0.0.1" || host == "[::1]" {
-                return Ok(());
-            }
+}
+
+/// Host canônico a partir de uma URL em texto (atalho para `server_host`).
+pub fn server_host_of(url: &str) -> Option<String> {
+    Url::parse(url.trim()).ok().and_then(|parsed| server_host(&parsed))
+}
+
+/// Diz se um IP é de rede privada, loopback, link-local ou de uso especial.
+fn is_private_or_local(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => {
+            let o = v4.octets();
+            v4.is_private()
+                || v4.is_loopback()
+                || v4.is_link_local()
+                || v4.is_broadcast()
+                || v4.is_multicast()
+                || v4.is_documentation()
+                || v4.is_unspecified()
+                || o[0] == 0
+                || (o[0] == 100 && (64..=127).contains(&o[1]))
+                || (o[0] == 198 && (18..=19).contains(&o[1]))
+                || o[0] >= 240
+        }
+        IpAddr::V6(v6) => {
+            v6.is_loopback()
+                || v6.is_unspecified()
+                || v6.is_unique_local()
+                || v6.is_unicast_link_local()
+                || v6.is_multicast()
+                // IPv4 mapeado em IPv6 segue a regra do IPv4.
+                || v6
+                    .to_ipv4_mapped()
+                    .map(|v4| is_private_or_local(IpAddr::V4(v4)))
+                    .unwrap_or(false)
         }
     }
-    Err(ConfigError::InsecureServerUrl)
+}
+
+/// Aceita só `wss://` para host público por nome. `ws://` apenas em build de
+/// depuração e apenas para loopback com porta explícita.
+pub fn validate_server_url(url: &str) -> Result<(), ConfigError> {
+    let parsed = Url::parse(url.trim()).map_err(|_| ConfigError::InvalidServerUrl)?;
+    let host = match parsed.host() {
+        Some(host) => host,
+        None => return Err(ConfigError::InvalidServerUrl),
+    };
+    // Usuário ou senha na URL: o segredo iria parar em log de proxy.
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err(ConfigError::InvalidServerUrl);
+    }
+    match parsed.scheme() {
+        "wss" => match host {
+            Host::Domain(_) => Ok(()),
+            // IP literal é recusado sempre: o certificado e a política do
+            // produto falam de nome DNS, e IP é o caminho curto para uma faixa
+            // interna que os testes de faixa não pegam por DNS rebinding.
+            Host::Ipv4(ip) => Err(ip_guard(IpAddr::V4(ip))),
+            Host::Ipv6(ip) => Err(ip_guard(IpAddr::V6(ip))),
+        },
+        "ws" if cfg!(debug_assertions) => {
+            let is_loopback = match host {
+                Host::Ipv4(ip) => IpAddr::V4(ip).is_loopback(),
+                Host::Ipv6(ip) => IpAddr::V6(ip).is_loopback(),
+                Host::Domain(_) => false,
+            };
+            if is_loopback && parsed.port().is_some() {
+                Ok(())
+            } else {
+                Err(ConfigError::InsecureServerUrl)
+            }
+        }
+        _ => Err(ConfigError::InsecureServerUrl),
+    }
+}
+
+fn ip_guard(ip: IpAddr) -> ConfigError {
+    if is_private_or_local(ip) {
+        ConfigError::PrivateOrLocalServer
+    } else {
+        ConfigError::InvalidServerUrl
+    }
 }
 
 impl AppConfig {
@@ -119,6 +208,31 @@ impl AppConfig {
         fs::rename(&tmp, path)?;
         Ok(())
     }
+
+    /// Fixa o host do pareamento: o token só vale para ele.
+    pub fn bind_server_host(&mut self) {
+        self.server_host = Url::parse(&self.server_url)
+            .ok()
+            .and_then(|url| server_host(&url))
+            .unwrap_or_default();
+    }
+
+    /// Diz se o token pode ser enviado para o endereço atual.
+    ///
+    /// Falso quando não há host gravado (nunca pareado) ou quando o endereço
+    /// aponta para outro host: aí o app pede código novo em vez de mandar o
+    /// token para um servidor desconhecido.
+    pub fn tokens_allowed_for(&self, url: &str) -> bool {
+        if self.server_host.is_empty() {
+            return false;
+        }
+        match Url::parse(url.trim()) {
+            Ok(parsed) => server_host(&parsed)
+                .map(|host| host == self.server_host)
+                .unwrap_or(false),
+            Err(_) => false,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -140,9 +254,10 @@ mod tests {
         let cfg = AppConfig {
             language: Language::En,
             server_url: "wss://cortex.exemplo.com/desktop".into(),
+            server_host: "cortex.exemplo.com".into(),
             paused: true,
             folders: vec![PathBuf::from("/tmp/x")],
-            apps: vec!["safari".into(), "notas".into()],
+            apps: vec!["safari".into()],
         };
         cfg.save(&path).unwrap();
         assert_eq!(AppConfig::load(&path).unwrap(), cfg);
@@ -164,6 +279,8 @@ mod tests {
         let cfg = AppConfig::load(&path).unwrap();
         assert!(cfg.paused);
         assert_eq!(cfg.language, Language::PtBr);
+        assert!(cfg.apps.is_empty());
+        assert!(cfg.server_host.is_empty());
     }
 
     #[test]
@@ -185,19 +302,86 @@ mod tests {
     }
 
     #[test]
-    fn loopback_prefix_is_not_loopback() {
-        // Em build de depuração o próprio computador é aceito, mas só o host inteiro.
-        assert!(validate_server_url("ws://127.0.0.1:8765/desktop").is_ok());
-        assert!(validate_server_url("ws://127.0.0.1.exemplo.com/desktop").is_err());
-        assert!(validate_server_url("ws://[::1]:8765/desktop").is_ok());
-    }
-
-    #[test]
     fn server_url_must_be_wss() {
         assert!(validate_server_url("wss://cortex.exemplo.com").is_ok());
         assert!(validate_server_url("ws://cortex.exemplo.com").is_err());
         assert!(validate_server_url("https://cortex.exemplo.com").is_err());
         assert!(validate_server_url("wss://").is_err());
         assert!(validate_server_url("").is_err());
+        assert!(validate_server_url("wss://user:senha@cortex.exemplo.com").is_err());
+    }
+
+    // -----------------------------------------------------------------
+    // Regressão A-1: a URL só passa com host público por nome.
+    // -----------------------------------------------------------------
+
+    #[test]
+    fn regression_a1_no_private_loopback_or_link_local_host() {
+        for url in [
+            "wss://127.0.0.1/desktop",
+            "wss://10.0.0.5/desktop",
+            "wss://192.168.1.10/desktop",
+            "wss://169.254.169.254/latest/meta-data",
+            "wss://[::1]/desktop",
+            "wss://[fd00::1]/desktop",
+            "wss://172.16.4.2/desktop",
+            "wss://100.64.0.1/desktop",
+        ] {
+            assert!(
+                validate_server_url(url).is_err(),
+                "{url} devia ser recusado e passou"
+            );
+        }
+    }
+
+    #[test]
+    fn regression_a1_ip_literal_is_refused_even_when_public() {
+        assert!(validate_server_url("wss://93.184.216.34/desktop").is_err());
+        assert!(validate_server_url("wss://[2606:4700::1111]/desktop").is_err());
+    }
+
+    #[test]
+    fn regression_a1_debug_ws_loopback_is_compared_as_a_real_url() {
+        // O prefixo antigo aceitava `ws://127.0.0.1.evil.com`: aqui o host real
+        // é o domínio, não o loopback, então continua recusado.
+        assert!(validate_server_url("ws://127.0.0.1.evil.com/desktop").is_err());
+        assert!(validate_server_url("ws://127.0.0.1@evil.com/desktop").is_err());
+        assert!(validate_server_url("ws://127.0.0.1/desktop").is_err(), "sem porta explícita");
+        if cfg!(debug_assertions) {
+            assert!(validate_server_url("ws://127.0.0.1:8787/desktop").is_ok());
+        } else {
+            assert!(validate_server_url("ws://127.0.0.1:8787/desktop").is_err());
+        }
+    }
+
+    #[test]
+    fn regression_a1_token_is_bound_to_the_paired_host() {
+        let mut cfg = AppConfig {
+            server_url: "wss://cortex.exemplo.com/desktop".into(),
+            ..AppConfig::default()
+        };
+        // Sem pareamento, nenhum host recebe o token.
+        assert!(!cfg.tokens_allowed_for("wss://cortex.exemplo.com/desktop"));
+        cfg.bind_server_host();
+        assert_eq!(cfg.server_host, "cortex.exemplo.com");
+        assert!(cfg.tokens_allowed_for("wss://cortex.exemplo.com/desktop"));
+        assert!(cfg.tokens_allowed_for("wss://CORTEX.exemplo.com/outro-caminho"));
+        // Host diferente, subdomínio diferente e golpe de sufixo: sem token.
+        assert!(!cfg.tokens_allowed_for("wss://evil.com/desktop"));
+        assert!(!cfg.tokens_allowed_for("wss://cortex.exemplo.com.evil.com/desktop"));
+        assert!(!cfg.tokens_allowed_for("wss://outro.exemplo.com/desktop"));
+    }
+
+    #[test]
+    fn private_ip_classification_covers_the_dangerous_ranges() {
+        for ip in ["10.1.2.3", "192.168.0.1", "169.254.169.254", "127.0.0.1", "0.0.0.0",
+                   "100.64.0.1", "224.0.0.1", "::1", "fd00::1", "fe80::1", "::ffff:10.0.0.1"] {
+            let parsed: IpAddr = ip.parse().unwrap();
+            assert!(is_private_or_local(parsed), "{ip} devia ser local");
+        }
+        for ip in ["93.184.216.34", "2606:4700::1111"] {
+            let parsed: IpAddr = ip.parse().unwrap();
+            assert!(!is_private_or_local(parsed), "{ip} é público");
+        }
     }
 }

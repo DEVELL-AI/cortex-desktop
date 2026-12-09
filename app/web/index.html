@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Cortex Desktop</title>
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <header>
+      <h1 data-i18n="app_name">Cortex Desktop</h1>
+      <span id="pilula-status" class="pilula">-</span>
+      <button id="idioma" type="button" title="pt-BR / en">pt-BR</button>
+    </header>
+
+    <main>
+      <!-- Conexao e pareamento -->
+      <section id="sec-conexao">
+        <h2 data-i18n="sec_connection">Conexao com o Cortex</h2>
+        <div id="bloco-login">
+          <label for="servidor" data-i18n="server_url">Endereco do servidor</label>
+          <div class="linha">
+            <input
+              id="servidor"
+              type="url"
+              placeholder="wss://cortex.exemplo.com/desktop"
+              spellcheck="false"
+            />
+            <button id="salvar-servidor" type="button" data-i18n="save">
+              Salvar
+            </button>
+          </div>
+        </div>
+
+        <div id="bloco-pareamento" class="oculto" style="margin-top: 12px">
+          <label for="codigo" data-i18n="pairing_code">Codigo de pareamento</label>
+          <div class="linha">
+            <input
+              id="codigo"
+              type="text"
+              inputmode="latin"
+              maxlength="9"
+              placeholder="XXXX-XXXX"
+              autocomplete="off"
+              spellcheck="false"
+            />
+            <button id="enviar-codigo" type="button" class="primaria" data-i18n="pair">
+              Parear
+            </button>
+          </div>
+          <p class="vazio" data-i18n="pairing_hint">
+            O codigo aparece no dashboard do Cortex, em Computador local. Vale 10
+            minutos e serve uma vez.
+          </p>
+        </div>
+
+        <div id="bloco-pareado" class="linha oculto" style="margin-top: 12px">
+          <span id="texto-pareado" class="vazio"></span>
+          <button id="esquecer" type="button" class="perigo" data-i18n="forget">
+            Esquecer dispositivo
+          </button>
+        </div>
+        <p id="aviso-conexao" class="aviso"></p>
+      </section>
+
+      <!-- Pausar -->
+      <section id="sec-pausa">
+        <div class="pausa">
+          <div>
+            <strong id="texto-pausa">-</strong>
+            <div class="vazio" data-i18n="pause_hint">
+              Pausado, o Cortex nao abre nem fecha apps e nao le nem grava
+              arquivos neste computador.
+            </div>
+          </div>
+          <button id="alternar-pausa" type="button">-</button>
+        </div>
+      </section>
+
+      <!-- Pastas liberadas -->
+      <section id="sec-pastas">
+        <h2 data-i18n="sec_folders">Pastas liberadas</h2>
+        <ul id="lista-pastas" class="lista"></ul>
+        <p id="vazio-pastas" class="vazio" data-i18n="no_folders">
+          Nenhuma pasta liberada. O Cortex nao le nem grava nenhum arquivo.
+        </p>
+        <div class="linha" style="margin-top: 10px">
+          <button id="adicionar-pasta" type="button" class="primaria" data-i18n="add_folder">
+            Liberar pasta
+          </button>
+        </div>
+      </section>
+
+      <!-- Apps liberados -->
+      <section id="sec-apps">
+        <h2 data-i18n="sec_apps">Apps liberados</h2>
+        <ul id="lista-apps" class="lista"></ul>
+        <p id="vazio-apps" class="vazio" data-i18n="no_apps">
+          Nenhum app liberado. O Cortex nao abre nem fecha apps.
+        </p>
+        <div class="linha" style="margin-top: 10px">
+          <input id="nome-app" type="text" placeholder="Safari, Excel, Spotify" />
+          <button id="adicionar-app" type="button" data-i18n="add_app">
+            Liberar app
+          </button>
+        </div>
+      </section>
+
+      <!-- Registro local -->
+      <section id="sec-log">
+        <h2 data-i18n="sec_log">Registro local</h2>
+        <pre id="log" class="log"></pre>
+        <div class="linha" style="margin-top: 10px">
+          <button id="atualizar-log" type="button" data-i18n="refresh">
+            Atualizar
+          </button>
+          <span id="caminho-log" class="vazio"></span>
+        </div>
+      </section>
+    </main>
+
+    <!-- Ordem importa: i18n.js e pausa.js sao puros, ponte.js injeta o invoke
+         global usado por app.js, e app.js liga os eventos no DOMContentLoaded.
+         Nenhum script inline: a CSP do tauri.conf.json so aceita 'self'. -->
+    <script src="i18n.js"></script>
+    <script src="pausa.js"></script>
+    <script src="ponte.js"></script>
+    <script src="api.js"></script>
+    <script src="app.js"></script>
+  </body>
+</html>

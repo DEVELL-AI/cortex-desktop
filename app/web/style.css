@@ -1,0 +1,217 @@
+/* Estilo do Cortex Desktop. Sem fonte externa e sem imagem remota: a CSP
+   bloqueia tudo que nao vem do proprio app. */
+
+:root {
+  color-scheme: light dark;
+  --fundo: #f6f7f9;
+  --cartao: #ffffff;
+  --texto: #1b1d21;
+  --fraco: #5c6270;
+  --borda: #dfe3ea;
+  --primaria: #2f6fed;
+  --perigo: #b3261e;
+  --ok: #1e7b46;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --fundo: #16181d;
+    --cartao: #1f2228;
+    --texto: #e8eaee;
+    --fraco: #a2a9b6;
+    --borda: #2f343d;
+    --primaria: #7aa2ff;
+    --perigo: #ff8b82;
+    --ok: #6fd39b;
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  font-family: -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  font-size: 14px;
+  line-height: 1.45;
+  background: var(--fundo);
+  color: var(--texto);
+}
+
+header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 20px;
+  border-bottom: 1px solid var(--borda);
+  background: var(--cartao);
+}
+
+header h1 {
+  font-size: 16px;
+  margin: 0;
+  flex: 1;
+}
+
+.pilula {
+  padding: 3px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--borda);
+  font-size: 12px;
+  color: var(--fraco);
+}
+
+.pilula.ok {
+  color: var(--ok);
+  border-color: var(--ok);
+}
+
+.pilula.pausado {
+  color: var(--perigo);
+  border-color: var(--perigo);
+}
+
+main {
+  padding: 16px 20px 28px;
+  display: grid;
+  gap: 14px;
+}
+
+section {
+  background: var(--cartao);
+  border: 1px solid var(--borda);
+  border-radius: 10px;
+  padding: 14px 16px;
+}
+
+section h2 {
+  font-size: 13px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--fraco);
+  margin: 0 0 10px;
+}
+
+label {
+  display: block;
+  font-size: 12px;
+  color: var(--fraco);
+  margin-bottom: 4px;
+}
+
+input[type="text"],
+input[type="url"],
+select {
+  width: 100%;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--borda);
+  background: var(--fundo);
+  color: var(--texto);
+  font: inherit;
+}
+
+.linha {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.linha > * {
+  min-width: 0;
+}
+
+button {
+  padding: 8px 14px;
+  border-radius: 8px;
+  border: 1px solid var(--borda);
+  background: var(--cartao);
+  color: var(--texto);
+  font: inherit;
+  cursor: pointer;
+}
+
+button:hover {
+  border-color: var(--primaria);
+}
+
+button.primaria {
+  background: var(--primaria);
+  border-color: var(--primaria);
+  color: #fff;
+}
+
+button.perigo {
+  color: var(--perigo);
+  border-color: var(--perigo);
+}
+
+button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.pausa {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.pausa strong {
+  font-size: 15px;
+}
+
+ul.lista {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+
+ul.lista li {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 6px 8px;
+  border: 1px solid var(--borda);
+  border-radius: 8px;
+}
+
+ul.lista li span {
+  flex: 1;
+  overflow-wrap: anywhere;
+  font-family: ui-monospace, "SF Mono", Consolas, monospace;
+  font-size: 12px;
+}
+
+.vazio {
+  color: var(--fraco);
+  font-size: 13px;
+}
+
+pre.log {
+  margin: 0;
+  max-height: 240px;
+  overflow: auto;
+  padding: 10px;
+  border-radius: 8px;
+  background: var(--fundo);
+  border: 1px solid var(--borda);
+  font-family: ui-monospace, "SF Mono", Consolas, monospace;
+  font-size: 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.aviso {
+  color: var(--perigo);
+  font-size: 13px;
+  min-height: 18px;
+}
+
+.oculto {
+  display: none !important;
+}

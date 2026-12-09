@@ -1,6 +1,10 @@
-// Ponto de entrada do app. No Windows em release não abre janela de console.
+//! Binário do Cortex Desktop: só chama a casca.
+//!
+//! No Windows a janela não abre console (windows_subsystem), porque o app vive
+//! na bandeja.
+
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 fn main() {
-    cortex_desktop_app_lib::run()
+    cortex_desktop::run();
 }

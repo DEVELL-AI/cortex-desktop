@@ -27,13 +27,50 @@ pub enum Disposition {
 /// Espera máxima que aceitamos do servidor em `retry_after_s`.
 const MAX_RETRY_AFTER_S: u64 = 3600;
 
+/// Pareamento recusado: o código estava errado ou venceu.
+/// A lista espelha a seção 11 do `PROTOCOL.md` e o que o servidor do plugin envia.
+/// `pairing_used`, `pairing_locked`, `device_mismatch` e `capacity` entram aqui
+/// porque, do lado do app, o que resolve é pedir um código NOVO: insistir com o
+/// mesmo código só queima tentativa.
+pub fn is_pairing_rejection(code: &str) -> bool {
+    matches!(
+        code,
+        "pairing_invalid"
+            | "pairing_expired"
+            | "pairing_used"
+            | "pairing_locked"
+            | "device_mismatch"
+            | "capacity"
+    )
+}
+
+/// Token recusado: apaga do cofre e volta ao pareamento.
+pub fn is_token_rejection(code: &str) -> bool {
+    matches!(code, "token_invalid" | "token_revoked" | "revoked")
+}
+
 /// Classifica um `error` recebido do servidor.
-pub fn classify_server_error(code: &str, using_pairing: bool, retry_after_s: Option<u64>) -> Disposition {
+///
+/// `sent_pairing` diz o que ESTA tentativa levou no `hello` (código ou token).
+/// Antes daqui a regra era interpretar qualquer `pairing_*` como "peça código
+/// novo", mesmo quando a tentativa levava token; agora um `error` de token vence
+/// sempre, e um `error` de pareamento só vale se de fato mandamos código.
+pub fn classify_server_error(code: &str, sent_pairing: bool, retry_after_s: Option<u64>) -> Disposition {
+    if is_token_rejection(code) {
+        return Disposition::ClearTokenAndPair;
+    }
+    if is_pairing_rejection(code) {
+        return if sent_pairing {
+            Disposition::NeedsNewPairingCode
+        } else {
+            // O servidor reclamou de pareamento numa tentativa com token: o estado
+            // local está fora de sincronia, então descarta o token e pareia de novo.
+            Disposition::ClearTokenAndPair
+        };
+    }
     match code {
-        "token_invalid" | "token_revoked" | "revoked" => Disposition::ClearTokenAndPair,
-        "pairing_invalid" | "pairing_expired" => Disposition::NeedsNewPairingCode,
         "rate_limited" => {
-            if using_pairing {
+            if sent_pairing {
                 // Insistir com código de pareamento só piora o bloqueio.
                 Disposition::NeedsNewPairingCode
             } else {
@@ -48,11 +85,11 @@ pub fn classify_server_error(code: &str, using_pairing: bool, retry_after_s: Opt
 }
 
 /// Classifica o código de fechamento WebSocket (quando não veio um `error` antes).
-pub fn classify_close_code(code: u16, using_pairing: bool) -> Disposition {
+pub fn classify_close_code(code: u16, sent_pairing: bool) -> Disposition {
     match code {
         close_code::REVOKED => Disposition::ClearTokenAndPair,
         close_code::AUTH_REFUSED => {
-            if using_pairing {
+            if sent_pairing {
                 Disposition::NeedsNewPairingCode
             } else {
                 Disposition::ClearTokenAndPair
@@ -61,7 +98,7 @@ pub fn classify_close_code(code: u16, using_pairing: bool) -> Disposition {
         close_code::UNSUPPORTED_VERSION => Disposition::UpdateRequired,
         close_code::REPLACED => Disposition::Stop,
         close_code::RATE_LIMITED => {
-            if using_pairing {
+            if sent_pairing {
                 Disposition::NeedsNewPairingCode
             } else {
                 Disposition::RetryAfter(Duration::from_secs(60))
@@ -84,9 +121,41 @@ mod tests {
     }
 
     #[test]
+    fn token_problem_wins_over_pairing_hint() {
+        // Mesmo se a tentativa era de pareamento, um erro de token manda apagar o cofre
+        // só quando havia token; aqui o app nem mandou token, então não apaga nada de válido.
+        assert_eq!(classify_server_error("token_invalid", true, None), Disposition::ClearTokenAndPair);
+    }
+
+    #[test]
     fn pairing_problems_ask_for_a_new_code() {
-        assert_eq!(classify_server_error("pairing_invalid", true, None), Disposition::NeedsNewPairingCode);
-        assert_eq!(classify_server_error("pairing_expired", true, None), Disposition::NeedsNewPairingCode);
+        for code in ["pairing_invalid", "pairing_expired"] {
+            assert_eq!(classify_server_error(code, true, None), Disposition::NeedsNewPairingCode);
+        }
+    }
+
+    #[test]
+    fn pairing_list_from_protocol_section_11_asks_for_a_new_code() {
+        // Códigos que o servidor do plugin pode devolver e que exigem código novo.
+        for code in ["pairing_used", "pairing_locked", "device_mismatch", "capacity"] {
+            assert_eq!(
+                classify_server_error(code, true, None),
+                Disposition::NeedsNewPairingCode,
+                "{code}"
+            );
+        }
+    }
+
+    #[test]
+    fn pairing_error_while_using_token_resyncs_the_vault() {
+        // Antes: caía em Retry e o laço repetia o mesmo token para sempre.
+        for code in ["pairing_invalid", "pairing_expired", "pairing_used", "pairing_locked", "device_mismatch", "capacity"] {
+            assert_eq!(
+                classify_server_error(code, false, None),
+                Disposition::ClearTokenAndPair,
+                "{code}"
+            );
+        }
     }
 
     #[test]

@@ -2,45 +2,49 @@
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Cortex Desktop",
   "version": "0.1.0",
-  "identifier": "ai.devell.cortex.desktop",
+  "identifier": "com.cortex.desktop",
   "build": {
-    "frontendDist": "../ui"
+    "frontendDist": "../web"
   },
   "app": {
-    "withGlobalTauri": true,
+    "withGlobalTauri": false,
     "windows": [
       {
         "label": "main",
         "title": "Cortex Desktop",
-        "width": 760,
-        "height": 720,
-        "minWidth": 560,
-        "minHeight": 520,
+        "width": 880,
+        "height": 680,
+        "minWidth": 720,
+        "minHeight": 560,
         "resizable": true,
         "visible": true,
         "center": true
       }
     ],
     "security": {
-      "csp": "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src ipc: http://ipc.localhost"
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'none'; font-src 'none'; object-src 'none'; media-src 'none'; frame-src 'none'; worker-src 'none'; base-uri 'none'; form-action 'none'"
     }
   },
   "bundle": {
     "active": true,
-    "targets": [
-      "dmg",
-      "msi",
-      "app"
-    ],
+    "targets": ["dmg", "msi"],
+    "category": "Utility",
+    "shortDescription": "Cortex Desktop",
+    "longDescription": "Ponte entre o seu Cortex e este computador: abre e fecha apps e le e grava arquivos apenas nas pastas que voce liberar.",
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
       "icons/128x128@2x.png",
-      "icons/icon.png",
       "icons/icon.icns",
       "icons/icon.ico"
     ],
-    "shortDescription": "Liga este computador ao Cortex",
-    "longDescription": "App de bandeja que pareia este computador ao Cortex OS para abrir e fechar apps e ler e gravar arquivos nas pastas liberadas."
+    "macOS": {
+      "minimumSystemVersion": "11.0"
+    },
+    "windows": {
+      "webviewInstallMode": {
+        "type": "downloadBootstrapper"
+      }
+    }
   }
 }

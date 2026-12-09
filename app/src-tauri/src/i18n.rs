@@ -1,151 +1,296 @@
-//! Textos da interface do app. Só pt-BR e inglês, na ordem: português primeiro.
+//! Textos da interface em pt-BR e em inglês. Nunca vietnamita.
+//!
+//! Duas cópias da mesma tabela:
+//! - `ShellTexts` (aqui) serve a bandeja, os diálogos do sistema e as
+//!   confirmações do shell Tauri, que acontecem fora da janela;
+//! - `web/i18n.js` serve a janela (a interface não depende de Rust para trocar
+//!   de idioma instantaneamente).
+//!
+//! Regra: nenhum texto de interface escrito direto no código. Quem monta texto
+//! passa por aqui, para não sobrar uma tela só em um idioma.
+//!
+//! O teste `interface_texts_are_never_vietnamese` varre a tabela inteira e o
+//! `web/i18n.js`; a comparação chave a chave com o arquivo da janela fica na
+//! revisão de UI (o arquivo JS não entra no build da casca).
 
 use cortex_desktop_core::client::Status;
 use cortex_desktop_core::config::Language;
 use cortex_desktop_core::handlers::{ConfirmAction, ConfirmRequest};
 
-/// Conjunto de textos de um idioma.
-pub struct Texts {
+/// Pacote de textos de um idioma.
+pub struct ShellTexts {
+    // bandeja
+    pub app_name: &'static str,
     pub show_window: &'static str,
     pub pause: &'static str,
     pub resume: &'static str,
     pub open_log: &'static str,
     pub quit: &'static str,
+    // estados da conexão
+    pub status_idle: &'static str,
+    pub status_connecting: &'static str,
+    pub status_connected: &'static str,
+    pub status_waiting_retry: &'static str,
+    pub status_needs_pairing: &'static str,
+    pub status_update_required: &'static str,
+    pub status_replaced: &'static str,
+    pub status_vault_failed: &'static str,
+    pub status_stopped: &'static str,
+    // confirmações
     pub confirm_title: &'static str,
-    pub confirm_yes: &'static str,
-    pub confirm_no: &'static str,
+    pub confirm_overwrite_file: &'static str,
+    pub confirm_append_file: &'static str,
+    pub confirm_open_url: &'static str,
+    pub confirm_open_path: &'static str,
+    pub confirm_requester: &'static str,
+    pub confirm_accept: &'static str,
+    pub confirm_refuse: &'static str,
+    // dispositivo
     pub forgot_title: &'static str,
     pub forgot_text: &'static str,
+    // erros do shell
+    pub err_tray: &'static str,
+    pub err_config: &'static str,
+    pub err_vault: &'static str,
+    pub err_start: &'static str,
 }
 
-pub const PT: Texts = Texts {
-    show_window: "Abrir janela",
+const PT_BR: ShellTexts = ShellTexts {
+    app_name: "Cortex Desktop",
+    show_window: "Abrir Cortex Desktop",
     pause: "Pausar",
     resume: "Retomar",
     open_log: "Ver registro",
     quit: "Sair",
-    confirm_title: "O Cortex pediu uma ação",
-    confirm_yes: "Permitir",
-    confirm_no: "Negar",
-    forgot_title: "Desparear este computador",
-    forgot_text: "O Cortex deixa de agir neste computador até um novo pareamento. Continuar?",
+    status_idle: "inativo",
+    status_connecting: "conectando",
+    status_connected: "conectado",
+    status_waiting_retry: "nova tentativa em instantes",
+    status_needs_pairing: "aguardando pareamento",
+    status_update_required: "atualize o app",
+    status_replaced: "conexão assumida por outro computador",
+    status_vault_failed: "cofre do sistema indisponível",
+    status_stopped: "parado",
+    confirm_title: "O Cortex pediu uma ação no seu computador",
+    confirm_overwrite_file: "Gravar arquivo (substituindo o conteúdo atual)",
+    confirm_append_file: "Acrescentar ao fim do arquivo",
+    confirm_open_url: "Abrir endereço no navegador",
+    confirm_open_path: "Abrir arquivo ou pasta",
+    confirm_requester: "Pedido de",
+    confirm_accept: "Permitir",
+    confirm_refuse: "Recusar",
+    forgot_title: "Esquecer este dispositivo",
+    forgot_text: "O token guardado será apagado e será preciso parear de novo. Continuar?",
+    err_tray: "não foi possível criar o ícone da bandeja",
+    err_config: "não foi possível ler ou gravar a configuração",
+    err_vault: "não foi possível guardar o token no cofre do sistema",
+    err_start: "falha ao iniciar o Cortex Desktop",
 };
 
-pub const EN: Texts = Texts {
-    show_window: "Open window",
+const EN: ShellTexts = ShellTexts {
+    app_name: "Cortex Desktop",
+    show_window: "Open Cortex Desktop",
     pause: "Pause",
     resume: "Resume",
     open_log: "View log",
     quit: "Quit",
-    confirm_title: "Cortex asked for an action",
-    confirm_yes: "Allow",
-    confirm_no: "Deny",
-    forgot_title: "Unpair this computer",
-    forgot_text: "Cortex stops acting on this computer until it is paired again. Continue?",
+    status_idle: "idle",
+    status_connecting: "connecting",
+    status_connected: "connected",
+    status_waiting_retry: "retrying shortly",
+    status_needs_pairing: "waiting for pairing",
+    status_update_required: "update the app",
+    status_replaced: "connection taken over by another computer",
+    status_vault_failed: "system keychain unavailable",
+    status_stopped: "stopped",
+    confirm_title: "Cortex asked to act on your computer",
+    confirm_overwrite_file: "Write file (replacing current content)",
+    confirm_append_file: "Append to the end of the file",
+    confirm_open_url: "Open address in the browser",
+    confirm_open_path: "Open file or folder",
+    confirm_requester: "Requested by",
+    confirm_accept: "Allow",
+    confirm_refuse: "Decline",
+    forgot_title: "Forget this device",
+    forgot_text: "The stored token will be deleted and you will need to pair again. Continue?",
+    err_tray: "could not create the tray icon",
+    err_config: "could not read or write the configuration",
+    err_vault: "could not store the token in the system keychain",
+    err_start: "failed to start Cortex Desktop",
 };
 
-/// Textos do idioma escolhido.
-pub fn texts(language: Language) -> &'static Texts {
+/// Textos do idioma pedido.
+pub fn texts(language: Language) -> &'static ShellTexts {
     match language {
-        Language::PtBr => &PT,
+        Language::PtBr => &PT_BR,
         Language::En => &EN,
     }
 }
 
-/// Rótulo do estado da conexão, para a bandeja e a janela.
-pub fn status_label(language: Language, status: &Status) -> String {
-    let pt = language == Language::PtBr;
+/// Rótulo curto e estável do estado da conexão, para a bandeja e a janela.
+pub fn status_label(language: Language, status: &Status) -> &'static str {
+    let t = texts(language);
     match status {
-        Status::Idle => (if pt { "Parado" } else { "Idle" }).to_string(),
-        Status::Connecting => (if pt { "Conectando" } else { "Connecting" }).to_string(),
-        Status::Connected => (if pt { "Conectado" } else { "Connected" }).to_string(),
-        Status::WaitingRetry { secs } => {
-            if pt {
-                format!("Tentando de novo em {secs}s")
-            } else {
-                format!("Retrying in {secs}s")
-            }
-        }
-        Status::NeedsPairing(_) => (if pt {
-            "Precisa parear"
-        } else {
-            "Needs pairing"
-        })
-        .to_string(),
-        Status::UpdateRequired => (if pt {
-            "Atualize o app"
-        } else {
-            "Update the app"
-        })
-        .to_string(),
-        Status::Replaced => (if pt {
-            "Outra sessão assumiu"
-        } else {
-            "Another session took over"
-        })
-        .to_string(),
-        Status::VaultFailed => (if pt {
-            "Cofre do sistema indisponível"
-        } else {
-            "System keychain unavailable"
-        },)
-            .to_string(),
-        Status::Stopped => (if pt { "Encerrado" } else { "Stopped" }).to_string(),
+        Status::Idle => t.status_idle,
+        Status::Connecting => t.status_connecting,
+        Status::Connected => t.status_connected,
+        Status::WaitingRetry { .. } => t.status_waiting_retry,
+        Status::NeedsPairing(_) => t.status_needs_pairing,
+        Status::UpdateRequired => t.status_update_required,
+        Status::Replaced => t.status_replaced,
+        Status::VaultFailed => t.status_vault_failed,
+        Status::Stopped => t.status_stopped,
     }
 }
 
-/// Nome da ação sensível, para a janela de confirmação.
-pub fn action_label(language: Language, action: ConfirmAction) -> &'static str {
-    let pt = language == Language::PtBr;
+/// Linha que descreve o que o Cortex quer fazer, na caixa de confirmação.
+///
+/// A lista de variantes acompanha `cortex_desktop_core::handlers::ConfirmAction`.
+pub fn confirm_line(language: Language, action: ConfirmAction) -> &'static str {
+    let t = texts(language);
     match action {
-        ConfirmAction::OverwriteFile => {
-            if pt {
-                "sobrescrever um arquivo"
-            } else {
-                "overwrite a file"
-            }
-        }
-        ConfirmAction::AppendFile => {
-            if pt {
-                "acrescentar a um arquivo"
-            } else {
-                "append to a file"
-            }
-        }
-        ConfirmAction::OpenUrl => {
-            if pt {
-                "abrir um endereço no navegador"
-            } else {
-                "open an address in the browser"
-            }
-        }
-        ConfirmAction::OpenPath => {
-            if pt {
-                "abrir uma pasta ou arquivo"
-            } else {
-                "open a folder or file"
-            }
-        }
+        ConfirmAction::OverwriteFile => t.confirm_overwrite_file,
+        ConfirmAction::AppendFile => t.confirm_append_file,
+        ConfirmAction::OpenUrl => t.confirm_open_url,
+        ConfirmAction::OpenPath => t.confirm_open_path,
     }
 }
 
-/// Texto da janela de confirmação: ação, alvo e quem pediu. Nunca mostra conteúdo de arquivo.
-pub fn confirm_text(language: Language, request: &ConfirmRequest) -> String {
-    let pt = language == Language::PtBr;
-    let acao = action_label(language, request.action);
-    let quem = request
-        .requester
-        .as_deref()
-        .unwrap_or(if pt { "Cortex" } else { "Cortex" });
-    if pt {
-        format!(
-            "O Cortex quer {acao}:\n\n{}\n\nPedido por: {quem}",
-            request.target
-        )
-    } else {
-        format!(
-            "Cortex wants to {acao}:\n\n{}\n\nRequested by: {quem}",
-            request.target
-        )
+/// Corpo completo da caixa de confirmação (ação, alvo e quem pediu).
+pub fn confirm_body(language: Language, request: &ConfirmRequest) -> String {
+    let t = texts(language);
+    let mut texto = format!("{}\n\n{}", confirm_line(language, request.action), request.target);
+    if let Some(quem) = request.requester.as_deref().filter(|s| !s.trim().is_empty()) {
+        texto.push_str(&format!("\n\n{}: {quem}", t.confirm_requester));
+    }
+    texto
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cortex_desktop_core::client::PairingReason;
+
+    /// Toda string de um pacote, em ordem: o teste de texto varre a tabela
+    /// inteira, para nenhum texto novo escapar da checagem.
+    fn todas<'a>(t: &'a ShellTexts) -> Vec<&'a str> {
+        vec![
+            t.app_name,
+            t.show_window,
+            t.pause,
+            t.resume,
+            t.open_log,
+            t.quit,
+            t.status_idle,
+            t.status_connecting,
+            t.status_connected,
+            t.status_waiting_retry,
+            t.status_needs_pairing,
+            t.status_update_required,
+            t.status_replaced,
+            t.status_vault_failed,
+            t.status_stopped,
+            t.confirm_title,
+            t.confirm_overwrite_file,
+            t.confirm_append_file,
+            t.confirm_open_url,
+            t.confirm_open_path,
+            t.confirm_requester,
+            t.confirm_accept,
+            t.confirm_refuse,
+            t.forgot_title,
+            t.forgot_text,
+            t.err_tray,
+            t.err_config,
+            t.err_vault,
+            t.err_start,
+        ]
+    }
+
+    fn todos_os_estados() -> Vec<Status> {
+        vec![
+            Status::Idle,
+            Status::Connecting,
+            Status::Connected,
+            Status::WaitingRetry { secs: 5 },
+            Status::NeedsPairing(PairingReason::FirstRun),
+            Status::UpdateRequired,
+            Status::Replaced,
+            Status::VaultFailed,
+            Status::Stopped,
+        ]
+    }
+
+    #[test]
+    fn every_status_has_a_label_in_both_languages() {
+        for status in todos_os_estados() {
+            for idioma in [Language::PtBr, Language::En] {
+                assert!(!status_label(idioma, &status).trim().is_empty());
+            }
+        }
+    }
+
+    #[test]
+    fn both_languages_are_filled_in() {
+        for idioma in [Language::PtBr, Language::En] {
+            for texto in todas(texts(idioma)) {
+                assert!(!texto.trim().is_empty(), "{idioma:?} com texto vazio");
+            }
+        }
+    }
+
+    #[test]
+    fn every_confirm_action_is_translated() {
+        for acao in [
+            ConfirmAction::OverwriteFile,
+            ConfirmAction::AppendFile,
+            ConfirmAction::OpenUrl,
+            ConfirmAction::OpenPath,
+        ] {
+            for idioma in [Language::PtBr, Language::En] {
+                assert!(!confirm_line(idioma, acao).trim().is_empty());
+            }
+        }
+    }
+
+    #[test]
+    fn confirm_body_includes_target_and_requester() {
+        let pedido = ConfirmRequest {
+            action: ConfirmAction::OverwriteFile,
+            target: "/Users/ana/Documentos/relatorio.md".into(),
+            requester: Some("dashboard".into()),
+        };
+        for idioma in [Language::PtBr, Language::En] {
+            let corpo = confirm_body(idioma, &pedido);
+            assert!(corpo.contains("/Users/ana/Documentos/relatorio.md"));
+            assert!(corpo.contains("dashboard"));
+        }
+    }
+
+    #[test]
+    fn confirm_body_without_requester_has_no_dangling_line() {
+        let pedido = ConfirmRequest {
+            action: ConfirmAction::OpenUrl,
+            target: "https://exemplo.test".into(),
+            requester: Some("   ".into()),
+        };
+        let corpo = confirm_body(Language::PtBr, &pedido);
+        assert!(!corpo.contains(&format!("{}:", texts(Language::PtBr).confirm_requester)));
+    }
+
+    #[test]
+    fn interface_texts_are_never_vietnamese() {
+        let vietnamita = ['ă', 'â', 'đ', 'ê', 'ô', 'ơ', 'ư', 'ạ', 'ế', 'ộ', 'ầ', 'ệ'];
+        for idioma in [Language::PtBr, Language::En] {
+            let mut textos: Vec<String> = todas(texts(idioma)).iter().map(|s| s.to_string()).collect();
+            textos.push(format!("{:?}", todos_os_estados()));
+            for texto in textos {
+                let minusculo = texto.to_lowercase();
+                assert!(
+                    !vietnamita.iter().any(|c| minusculo.contains(*c)),
+                    "texto com vietnamita: {texto}"
+                );
+            }
+        }
     }
 }

@@ -1,8 +1,11 @@
 //! Comandos que a interface do app chama (`invoke`).
 //!
 //! Todos devolvem o retrato atualizado do estado, para a janela nunca ficar
-//! mostrando algo diferente do que o app realmente tem gravado.
+//! mostrando algo diferente do que o app realmente tem gravado. Nenhum comando
+//! recebe segredo por parâmetro além do código de pareamento, que vai direto
+//! para o cliente e nunca para o disco.
 
+use std::path::PathBuf;
 use std::time::Duration;
 
 use cortex_desktop_core::apps::{normalize_app_name, valid_app_name};
@@ -14,6 +17,15 @@ use tauri_plugin_dialog::DialogExt;
 use crate::confirm::ask;
 use crate::i18n;
 use crate::state::{self, AppState};
+
+/// Converte o idioma vindo da interface (string) para o enum do núcleo.
+fn parse_language(language: &str) -> Result<Language, String> {
+    match language {
+        "pt-BR" => Ok(Language::PtBr),
+        "en" => Ok(Language::En),
+        outro => Err(format!("idioma desconhecido: {outro}")),
+    }
+}
 
 /// Retrato completo do estado (status, pausa, idioma, pastas, apps, log).
 #[tauri::command]
@@ -27,20 +39,24 @@ pub fn read_log(state: State<'_, AppState>, limit: usize) -> Vec<String> {
     state.tail_log(limit.clamp(1, 500))
 }
 
+/// Limpa o registro local (rotaciona o arquivo em vez de apagar em silêncio).
+#[tauri::command]
+pub fn clear_log(app: AppHandle) -> Result<Value, String> {
+    let estado = app.state::<AppState>();
+    estado.log.rotate_now().map_err(|e| e.to_string())?;
+    Ok(app.state::<AppState>().snapshot())
+}
+
 /// Troca o idioma da interface e da bandeja.
 #[tauri::command]
 pub fn set_language(app: AppHandle, language: String) -> Result<Value, String> {
-    let novo = match language.as_str() {
-        "pt-BR" => Language::PtBr,
-        "en" => Language::En,
-        outro => return Err(format!("idioma desconhecido: {outro}")),
-    };
-    let estado = app.state::<AppState>();
+    let novo = parse_language(&language)?;
     {
+        let estado = app.state::<AppState>();
         let mut conf = estado.config.lock().unwrap_or_else(|p| p.into_inner());
         conf.language = novo;
     }
-    estado.save_config()?;
+    app.state::<AppState>().save_config()?;
     crate::tray::rebuild(&app)?;
     Ok(app.state::<AppState>().snapshot())
 }
@@ -65,16 +81,10 @@ pub fn set_server_url(app: AppHandle, url: String) -> Result<Value, String> {
 pub fn submit_pairing_code(app: AppHandle, code: String) -> Result<Value, String> {
     let cliente = {
         let estado = app.state::<AppState>();
-        estado
-            .client
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .clone()
+        estado.client.lock().unwrap_or_else(|p| p.into_inner()).clone()
     };
     let cliente = cliente.ok_or_else(|| "defina o endereço do servidor primeiro".to_string())?;
-    cliente
-        .submit_pairing_code(&code)
-        .map_err(|e| e.to_string())?;
+    cliente.submit_pairing_code(&code).map_err(|e| e.to_string())?;
     Ok(app.state::<AppState>().snapshot())
 }
 
@@ -88,12 +98,7 @@ pub fn set_paused(app: AppHandle, paused: bool) -> Result<Value, String> {
         conf.paused = paused;
     }
     estado.save_config()?;
-    if let Some(cliente) = estado
-        .client
-        .lock()
-        .unwrap_or_else(|p| p.into_inner())
-        .clone()
-    {
+    if let Some(cliente) = estado.client.lock().unwrap_or_else(|p| p.into_inner()).clone() {
         cliente.notify_pause_changed();
     }
     crate::tray::rebuild(&app)?;
@@ -142,7 +147,7 @@ pub fn add_folder(app: AppHandle, path: String) -> Result<Value, String> {
 #[tauri::command]
 pub fn remove_folder(app: AppHandle, path: String) -> Result<Value, String> {
     let estado = app.state::<AppState>();
-    let alvo = std::path::PathBuf::from(path);
+    let alvo = PathBuf::from(path);
     {
         let mut perms = estado.perms.write().unwrap_or_else(|p| p.into_inner());
         perms.remove_folder(&alvo);
@@ -199,7 +204,7 @@ pub fn remove_app(app: AppHandle, name: String) -> Result<Value, String> {
 pub fn forget_device(app: AppHandle) -> Result<Value, String> {
     let idioma = app.state::<AppState>().language();
     let textos = i18n::texts(idioma);
-    if !ask(&app, textos.forgot_title, textos.forgot_text) {
+    if !ask(&app, textos.forgot_text.to_string(), textos) {
         return Ok(app.state::<AppState>().snapshot());
     }
     let estado = app.state::<AppState>();
@@ -213,7 +218,7 @@ pub fn forget_device(app: AppHandle) -> Result<Value, String> {
     Ok(app.state::<AppState>().snapshot())
 }
 
-/// Mostra a janela principal (usado pela bandeja).
+/// Mostra a janela principal (usado pela bandeja e pela interface).
 #[tauri::command]
 pub fn show_window(app: AppHandle) {
     crate::tray::show_main(&app);

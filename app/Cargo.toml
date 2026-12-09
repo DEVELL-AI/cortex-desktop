@@ -1,21 +1,12 @@
-# Workspace do Cortex Desktop.
-# `core` não depende do Tauri: `cargo test` na raiz testa só ela (default-members),
-# então roda em Linux sem WebKit/GTK. O shell fino fica em `src-tauri`.
 [workspace]
 resolver = "2"
 members = ["core", "src-tauri"]
+# Só o núcleo entra no build padrão: `cargo test` no Linux roda sem WebKit/GTK.
+# A casca Tauri só é compilada com `cargo build -p cortex-desktop` em Mac/Windows.
 default-members = ["core"]
 
 [workspace.package]
 version = "0.1.0"
 edition = "2021"
-license = "UNLICENSED"
-authors = ["Devell"]
-
-[profile.release]
-# Binário menor e sem símbolos: instalador leve.
-lto = true
-codegen-units = 1
-strip = true
-panic = "abort"
-opt-level = "s"
+license = "Proprietary"
+authors = ["Cortex"]

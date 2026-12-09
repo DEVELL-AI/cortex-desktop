@@ -35,6 +35,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::snapshot,
             commands::read_log,
+            commands::clear_log,
             commands::set_language,
             commands::set_server_url,
             commands::submit_pairing_code,

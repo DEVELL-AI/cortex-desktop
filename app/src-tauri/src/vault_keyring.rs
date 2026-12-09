@@ -1,84 +1,60 @@
-//! Cofre do token no cofre do sistema: Keychain no macOS, Gerenciador de
-//! Credenciais no Windows. Fora desses dois sistemas (build de desenvolvimento
-//! em Linux) cai num cofre em memória, que não persiste nada.
+//! Cofre do token no Keychain (macOS) e no Credential Manager (Windows).
+//!
+//! O token de pareamento nunca vai para arquivo nem para o log: fica só no
+//! cofre do sistema, pela crate `keyring`. Se o cofre não estiver disponível,
+//! o app entra em `Status::VaultFailed` em vez de cair para texto puro.
+//!
+//! Serviço fixo `com.cortex.desktop` e usuário `device-token`: uma entrada por
+//! computador, apagada no "esquecer este dispositivo".
 
-#[cfg(any(target_os = "macos", target_os = "windows"))]
-mod imp {
-    use cortex_desktop_core::vault::{SecretString, TokenVault, VaultError};
-    use keyring::Entry;
+use cortex_desktop_core::vault::{StoredToken, TokenVault, VaultError};
+use keyring::Entry;
 
-    /// Serviço e conta usados no cofre do sistema.
-    const SERVICE: &str = "ai.devell.cortex.desktop";
-    const ACCOUNT: &str = "device-token";
+/// Identificador do serviço no cofre do sistema.
+const SERVICE: &str = "com.cortex.desktop";
+/// Nome da entrada (o token do dispositivo pareado).
+const ACCOUNT: &str = "device-token";
 
-    /// Cofre real do sistema operacional.
-    pub struct SystemVault;
+pub struct SystemVault;
 
-    impl SystemVault {
-        pub fn new() -> Self {
-            Self
-        }
-
-        fn entry() -> Result<Entry, VaultError> {
-            Entry::new(SERVICE, ACCOUNT).map_err(|e| VaultError::Backend(e.to_string()))
-        }
+impl SystemVault {
+    pub fn new() -> Self {
+        Self
     }
 
-    impl TokenVault for SystemVault {
-        fn save(&self, token: &SecretString) -> Result<(), VaultError> {
-            Self::entry()?
-                .set_password(token.expose())
-                .map_err(|e| VaultError::Backend(e.to_string()))
-        }
-
-        fn load(&self) -> Result<Option<SecretString>, VaultError> {
-            match Self::entry()?.get_password() {
-                Ok(texto) => Ok(Some(SecretString::new(texto))),
-                // Sem token gravado não é erro: o app pede o pareamento.
-                Err(keyring::Error::NoEntry) => Ok(None),
-                Err(e) => Err(VaultError::Backend(e.to_string())),
-            }
-        }
-
-        fn delete(&self) -> Result<(), VaultError> {
-            match Self::entry()?.delete_credential() {
-                Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
-                Err(e) => Err(VaultError::Backend(e.to_string())),
-            }
-        }
+    fn entry(&self) -> Result<Entry, VaultError> {
+        Entry::new(SERVICE, ACCOUNT).map_err(|e| VaultError::Backend(e.to_string()))
     }
 }
 
-#[cfg(not(any(target_os = "macos", target_os = "windows")))]
-mod imp {
-    use cortex_desktop_core::vault::{MemoryVault, SecretString, TokenVault, VaultError};
-
-    /// Sem cofre do sistema: guarda só em memória (não persiste entre execuções).
-    pub struct SystemVault {
-        memoria: MemoryVault,
-    }
-
-    impl SystemVault {
-        pub fn new() -> Self {
-            Self {
-                memoria: MemoryVault::new(),
-            }
-        }
-    }
-
-    impl TokenVault for SystemVault {
-        fn save(&self, token: &SecretString) -> Result<(), VaultError> {
-            self.memoria.save(token)
-        }
-
-        fn load(&self) -> Result<Option<SecretString>, VaultError> {
-            self.memoria.load()
-        }
-
-        fn delete(&self) -> Result<(), VaultError> {
-            self.memoria.delete()
-        }
+impl Default for SystemVault {
+    fn default() -> Self {
+        Self::new()
     }
 }
 
-pub use imp::SystemVault;
+impl TokenVault for SystemVault {
+    fn save(&self, token: &StoredToken) -> Result<(), VaultError> {
+        self.entry()?
+            .set_password(&token.to_storage())
+            .map_err(|e| VaultError::Backend(e.to_string()))
+    }
+
+    fn load(&self) -> Result<Option<StoredToken>, VaultError> {
+        match self.entry()?.get_password() {
+            Ok(texto) => StoredToken::from_storage(&texto)
+                .map(Some)
+                .map_err(|e| VaultError::Backend(e.to_string())),
+            // Entrada ausente é o estado normal de um app ainda não pareado.
+            Err(keyring::Error::NoEntry) => Ok(None),
+            Err(e) => Err(VaultError::Backend(e.to_string())),
+        }
+    }
+
+    fn delete(&self) -> Result<(), VaultError> {
+        match self.entry()?.delete_credential() {
+            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+            Err(e) => Err(VaultError::Backend(e.to_string())),
+        }
+    }
+}

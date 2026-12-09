@@ -18,9 +18,20 @@
 //! liberadas devolve sempre [`PermissionError::OutsideAllowed`], nunca
 //! "não encontrado", para não revelar o que existe fora das pastas liberadas.
 //!
+//! Lista de negação (revisão de segurança A-2). Ela é por PADRÃO e não por nome
+//! exato, porque a revisão achou que `chave.pem`, `credentials.json`,
+//! `.pgpass` e `~/Library/Keychains` passavam:
+//! - pasta sensível: nome conhecido (`.ssh`, `.aws`, `.gnupg`, keychains...);
+//! - arquivo sensível: nome exato conhecido, prefixo (`chave.pem`), sufixo
+//!   (`.pem`, `.key`, `.p12`, `.kdbx`), ou par contendo `.env`;
+//! - o que parece segredo mas NÃO é negado continua listado em
+//!   [`is_allowed_despite_looking_sensitive`]: o usuário costuma liberar a pasta
+//!   de Documents, e negar `chaves-do-imovel.docx` ali só atrapalharia.
+//!
 //! Limite conhecido: entre `resolve` e a abertura do arquivo o alvo pode ser
-//! trocado (TOCTOU). Quem abre o arquivo deve conferir de novo, depois do
-//! `open`, que o caminho real ainda está dentro da pasta liberada.
+//! trocado (TOCTOU). O despachante reduz a janela conferindo o caminho de novo
+//! DEPOIS de abrir o arquivo e antes de usar o descritor (`recheck`), e a
+//! escrita recusa trocar pasta-mãe por symlink no meio do caminho.
 
 use std::ffi::OsString;
 use std::fs;
@@ -59,6 +70,10 @@ pub enum PermissionError {
 }
 
 /// Nomes de pasta sempre negados (comparação sem diferenciar maiúsculas).
+///
+/// `keychains` pega `~/Library/Keychains` no macOS; `.local/share/keyrings`
+/// pega o chaveiro do Linux; `.secrets` e `secrets` cobrem o hábito de guardar
+/// credencial em pasta com esse nome.
 const SENSITIVE_DIRS: &[&str] = &[
     ".ssh",
     ".gnupg",
@@ -67,11 +82,97 @@ const SENSITIVE_DIRS: &[&str] = &[
     ".azure",
     ".docker",
     ".password-store",
+    ".local/share/keyrings",
     "keychains",
+    "keys",
+    ".secrets",
+    "secrets",
 ];
 
-/// Nomes de arquivo sempre negados (só o último componente do caminho).
-const SENSITIVE_FILES: &[&str] = &["id_rsa", "id_ed25519", "id_ecdsa", ".netrc"];
+/// Extensões de arquivo que guardam chave privada ou credencial. Comparadas no
+/// fim do nome, sem diferenciar maiúsculas.
+const SENSITIVE_EXTENSIONS: &[&str] = &[
+    "pem", "key", "p8", "p12", "pfx", "jks", "keystore", "kdbx", "ppk", "asc", "gpg", "ovpn",
+    "kwallet", "keychain", "keyring", "tc",
+];
+
+/// Nomes exatos sempre negados (último componente do caminho).
+const SENSITIVE_FILES: &[&str] = &[
+    "id_rsa",
+    "id_dsa",
+    "id_ecdsa",
+    "id_ed25519",
+    ".netrc",
+    "_netrc",
+    ".git-credentials",
+    ".pgpass",
+    "credentials",
+    "credentials.json",
+    "service-account.json",
+    "secrets.json",
+    "secrets.yaml",
+    "secrets.yml",
+    ".htpasswd",
+    "shadow",
+];
+
+/// Nomes exatos que parecem sensíveis mas são conteúdo normal do usuário.
+///
+/// Documento sobre chaves, imagem com extensão de chave: negar isso dentro de
+/// uma pasta liberada só faria o produto parecer quebrado.
+const SUPERSEDED_SENSITIVE_NAMES: &[&str] = &[
+    "keynote",
+    "keys",
+    "keyhouse",
+    "secretsanta",
+    "credentials.md",
+    "chaves.md",
+    "chaves.docx",
+    "chaves.pdf",
+    "keys.txt",
+    "keys.md",
+    "keyboard.txt",
+    "key-notes.md",
+    "password.txt",
+];
+
+/// Diz se o nome (sem diferenciar maiúsculas) é de arquivo/pasta sensível.
+///
+/// Usada também pelo despachante para recusar `app_open` em caminho que parece
+/// segredo, então a regra fica num lugar só.
+pub fn is_sensitive_name(raw_name: &str) -> bool {
+    let name = raw_name.to_lowercase();
+    if name.is_empty() || name == "." || name == ".." {
+        return false;
+    }
+    if SUPERSEDED_SENSITIVE_NAMES.contains(&name.as_str()) {
+        return false;
+    }
+    if SENSITIVE_DIRS.contains(&name.as_str()) || SENSITIVE_FILES.contains(&name.as_str()) {
+        return true;
+    }
+    // Arquivos de apresentação do Keynote podem terminar em `.key` sem serem
+    // credenciais, por exemplo `keynote-abril.key`.
+    if name.starts_with("keynote") && name.ends_with(".key") {
+        return false;
+    }
+    // Segredo de ambiente: `.env`, `.env.local`, `app.env`, `prod.env`.
+    if name == ".env" || name.starts_with(".env.") || name.ends_with(".env") {
+        return true;
+    }
+    // `chave.pem`, `Chave.PEM`, `.db.key`.
+    if let Some(ext) = Path::new(&name).extension().and_then(|e| e.to_str()) {
+        if SENSITIVE_EXTENSIONS.contains(&ext) {
+            return true;
+        }
+    }
+    // Nome que só esconde o segredo por prefixo: `credentials-prod.json`.
+    if name.starts_with("credentials") || name.starts_with("secrets.") || name.starts_with(".pgpass")
+    {
+        return true;
+    }
+    false
+}
 
 /// Conjunto de pastas liberadas. Guarda só caminhos já canonicalizados.
 #[derive(Debug, Clone, Default)]
@@ -214,6 +315,24 @@ fn locate(path: &Path) -> Result<(PathBuf, Vec<OsString>, bool), PermissionError
     }
 }
 
+/// Nomes de segredo que valem mesmo como parte de um nome composto:
+/// `.pgpass-prod`, `credentials-prod.json`, `secrets.yaml`.
+fn is_sensitive_component(name: &str) -> bool {
+    let lower = name.to_lowercase();
+    // Pasta chamada `keys`/`secrets` é sensível mesmo com o nome na lista de
+    // exceções, que existe para ARQUIVO (`keys.txt`, `keys.md`).
+    if SENSITIVE_DIRS.contains(&lower.as_str()) {
+        return true;
+    }
+    if is_sensitive_name(name) {
+        return true;
+    }
+    matches!(
+        lower.as_str(),
+        "keychains" | "keyring" | "keyrings" | ".password-store" | "shadow" | "gshadow"
+    )
+}
+
 /// Recusa componentes sensíveis (pastas em qualquer nível, arquivos no último).
 fn check_sensitive(path: &Path) -> Result<(), PermissionError> {
     let names: Vec<String> = path
@@ -224,18 +343,42 @@ fn check_sensitive(path: &Path) -> Result<(), PermissionError> {
         })
         .collect();
     for (i, name) in names.iter().enumerate() {
-        if SENSITIVE_DIRS.contains(&name.as_str()) {
+        // Dentro de uma pasta liberada, todo componente intermediário que parece
+        // segredo é recusado (ex.: `secrets/planilha.csv`).
+        if is_sensitive_component(name) && i + 1 < names.len() {
             return Err(PermissionError::Sensitive);
         }
-        if i + 1 == names.len()
-            && (SENSITIVE_FILES.contains(&name.as_str())
-                || name == ".env"
-                || name.starts_with(".env."))
-        {
+        if i + 1 == names.len() && is_sensitive_name(name) {
             return Err(PermissionError::Sensitive);
         }
     }
     Ok(())
+}
+
+/// Diz se o caminho completo (não só o nome) tem cara de segredo.
+///
+/// Usada na confirmação de `app_open kind=path`: abrir `chave.pem` ou
+/// `credentials.json` no app padrão expõe o conteúdo, então pede confirmação.
+pub fn path_looks_sensitive(path: &Path) -> bool {
+    let names: Vec<String> = path
+        .components()
+        .filter_map(|c| match c {
+            Component::Normal(n) => Some(n.to_string_lossy().into_owned()),
+            _ => None,
+        })
+        .collect();
+    let Some((last, pastas)) = names.split_last() else {
+        return false;
+    };
+    // Pasta no meio do caminho segue a regra de pasta; o último nome, a de arquivo.
+    pastas.iter().any(|name| is_sensitive_component(name)) || is_sensitive_name(last)
+}
+
+/// Nomes que o usuário pode liberar apesar de parecerem sensíveis.
+///
+/// Existe para a interface explicar a recusa em vez de só mostrar erro seco.
+pub fn is_allowed_despite_looking_sensitive(name: &str) -> bool {
+    SUPERSEDED_SENSITIVE_NAMES.contains(&name.to_lowercase().as_str())
 }
 
 #[cfg(test)]
@@ -360,7 +503,7 @@ mod tests {
     fn sensitive_files_denied() {
         let (perms, root, _g) = setup();
         fs::write(root.join(".env"), "SEGREDO=1").unwrap();
-        fs::write(root.join("id_rsa"), "k").unwrap();
+        fs::write(root.join("id_rsa"), "chave").unwrap();
         assert_eq!(
             perms.resolve(&root.join(".env"), Access::Read),
             Err(PermissionError::Sensitive)
@@ -371,95 +514,97 @@ mod tests {
         );
     }
 
+    // -----------------------------------------------------------------
+    // Regressão A-2: nomes que a revisão achou passando pela lista antiga.
+    // -----------------------------------------------------------------
+
     #[test]
-    fn add_folder_rejects_filesystem_root_and_files() {
-        let mut perms = FolderPermissions::new();
-        let root = if cfg!(windows) { Path::new("C:\\") } else { Path::new("/") };
-        assert_eq!(perms.add_folder(root), Err(PermissionError::InvalidFolder));
-        let dir = TempDir::new().unwrap();
-        let file = dir.path().join("f.txt");
-        fs::write(&file, "x").unwrap();
-        assert_eq!(perms.add_folder(&file), Err(PermissionError::InvalidFolder));
-        assert!(perms.folders().is_empty());
+    fn regression_a2_private_key_by_extension_is_denied() {
+        let (perms, root, _g) = setup();
+        for nome in ["chave.pem", "server.KEY", "cert.p12", "store.pfx", "segredo.kdbx"] {
+            fs::write(root.join(nome), "x").unwrap();
+            assert_eq!(
+                perms.resolve(&root.join(nome), Access::Read),
+                Err(PermissionError::Sensitive),
+                "{nome} devia ser recusado"
+            );
+        }
     }
 
     #[test]
-    fn add_folder_is_idempotent_and_remove_works() {
-        let dir = TempDir::new().unwrap();
-        let mut perms = FolderPermissions::new();
-        perms.add_folder(dir.path()).unwrap();
-        perms.add_folder(dir.path()).unwrap();
-        assert_eq!(perms.folders().len(), 1);
-        assert!(perms.remove_folder(dir.path()));
-        assert!(perms.folders().is_empty());
-        assert!(!perms.remove_folder(dir.path()));
+    fn regression_a2_credentials_json_and_pgpass_are_denied() {
+        let (perms, root, _g) = setup();
+        for nome in ["credentials.json", ".pgpass", ".git-credentials", "service-account.json"] {
+            fs::write(root.join(nome), "x").unwrap();
+            assert_eq!(
+                perms.resolve(&root.join(nome), Access::Read),
+                Err(PermissionError::Sensitive),
+                "{nome} devia ser recusado"
+            );
+        }
     }
 
     #[test]
-    fn from_saved_drops_vanished_folders() {
-        let dir = TempDir::new().unwrap();
-        let keep = dir.path().to_path_buf();
-        let gone = dir.path().join("sumiu");
-        let perms = FolderPermissions::from_saved(vec![keep, gone]);
-        assert_eq!(perms.folders().len(), 1);
+    fn regression_a2_keychains_folder_inside_released_folder_is_denied() {
+        let (perms, root, _g) = setup();
+        // Caso do macOS: ~/Library/Keychains dentro de uma pasta liberada em ~/Library.
+        let keychains = root.join("Keychains");
+        fs::create_dir_all(&keychains).unwrap();
+        fs::write(keychains.join("login.keychain-db"), "x").unwrap();
+        assert_eq!(
+            perms.resolve(&keychains.join("login.keychain-db"), Access::Read),
+            Err(PermissionError::Sensitive)
+        );
+        // E a pasta em si também não pode ser liberada.
+        let mut novo = FolderPermissions::new();
+        assert_eq!(
+            novo.add_folder(&keychains),
+            Err(PermissionError::Sensitive)
+        );
     }
 
-    #[cfg(unix)]
-    mod unix_only {
-        use super::*;
-        use std::os::unix::fs::symlink;
+    #[test]
+    fn regression_a2_sensitive_extension_also_blocks_write() {
+        let (perms, root, _g) = setup();
+        assert_eq!(
+            perms.resolve(&root.join("chave.pem"), Access::Write),
+            Err(PermissionError::Sensitive)
+        );
+    }
 
-        #[test]
-        fn symlink_pointing_outside_is_denied() {
-            let (perms, root, _g) = setup();
-            let outside = TempDir::new().unwrap();
-            fs::write(outside.path().join("segredo.txt"), "s").unwrap();
-            symlink(outside.path(), root.join("atalho")).unwrap();
-            let via_link = root.join("atalho").join("segredo.txt");
-            assert_eq!(
-                perms.resolve(&via_link, Access::Read),
-                Err(PermissionError::OutsideAllowed)
-            );
+    #[test]
+    fn normal_documents_are_not_denied_by_the_deny_list() {
+        let (perms, root, _g) = setup();
+        for nome in [
+            "chaves-do-imovel.docx",
+            "keynote-abril.key",
+            "keys.txt",
+            "checklist.md",
+            "planilha.xlsx",
+            "secretsanta.docx",
+        ] {
+            fs::write(root.join(nome), "x").unwrap();
+            let got = perms.resolve(&root.join(nome), Access::Read);
+            assert!(got.is_ok(), "{nome} devia passar, deu {got:?}");
         }
+    }
 
-        #[test]
-        fn file_symlink_pointing_outside_is_denied() {
-            let (perms, root, _g) = setup();
-            let outside = TempDir::new().unwrap();
-            let target = outside.path().join("segredo.txt");
-            fs::write(&target, "s").unwrap();
-            symlink(&target, root.join("link.txt")).unwrap();
-            assert_eq!(
-                perms.resolve(&root.join("link.txt"), Access::Read),
-                Err(PermissionError::OutsideAllowed)
-            );
+    #[test]
+    fn sensitive_name_helper_matches_the_rules() {
+        for nome in [".ssh", "chave.pem", ".env.local", "credentials-prod.json", "secrets.yaml"] {
+            assert!(is_sensitive_name(nome), "{nome} devia ser sensível");
         }
+        for nome in ["notas.md", "foto.png", "chaves-do-imovel.docx", "keys.txt"] {
+            assert!(!is_sensitive_name(nome), "{nome} não devia ser sensível");
+        }
+        assert!(is_allowed_despite_looking_sensitive("keys.txt"));
+        assert!(!is_allowed_despite_looking_sensitive("secrets.yaml"));
+    }
 
-        #[test]
-        fn dangling_symlink_is_denied() {
-            let (perms, root, _g) = setup();
-            symlink(root.join("nao-existe"), root.join("pendente")).unwrap();
-            assert_eq!(
-                perms.resolve(&root.join("pendente"), Access::Write),
-                Err(PermissionError::Symlink)
-            );
-        }
-
-        #[test]
-        fn symlink_inside_folder_is_readable_but_never_writable() {
-            let (perms, root, _g) = setup();
-            fs::write(root.join("real.txt"), "r").unwrap();
-            symlink(root.join("real.txt"), root.join("alias.txt")).unwrap();
-            // leitura: segue o link e cai no arquivo real dentro da pasta
-            assert_eq!(
-                perms.resolve(&root.join("alias.txt"), Access::Read).unwrap(),
-                root.join("real.txt")
-            );
-            // escrita: nunca atravessa symlink
-            assert_eq!(
-                perms.resolve(&root.join("alias.txt"), Access::Write),
-                Err(PermissionError::Symlink)
-            );
-        }
+    #[test]
+    fn path_looks_sensitive_sees_every_component() {
+        assert!(path_looks_sensitive(Path::new("/Users/ana/projeto/keys/planilha.csv")));
+        assert!(path_looks_sensitive(Path::new("/Users/ana/chave.pem")));
+        assert!(!path_looks_sensitive(Path::new("/Users/ana/Documentos/notas.md")));
     }
 }

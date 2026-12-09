@@ -1,0 +1,321 @@
+   Compiling cortex-desktop-core v0.1.0 (/data/state/cortex-desktop/app/core)
+warning: use of deprecated function `tokio_rustls::rustls::crypto::ring::default_provider`: no support for post-quantum algorithms
+   --> core/src/client.rs:129:51
+    |
+129 |     let provider = Arc::new(rustls::crypto::ring::default_provider());
+    |                                                   ^^^^^^^^^^^^^^^^
+    |
+    = note: `#[warn(deprecated)]` on by default
+
+warning: `cortex-desktop-core` (lib) generated 1 warning
+warning: `cortex-desktop-core` (lib test) generated 1 warning (1 duplicate)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 5.73s
+     Running unittests src/lib.rs (target/debug/build/cortex-desktop-core/16e51cd0d7da2b2f/out/cortex_desktop_core-16e51cd0d7da2b2f)
+
+running 166 tests
+test apps::tests::allowlist_rejects_invalid_and_dedups ... ok
+test apps::tests::allowlist_matches_regardless_of_case_and_extension ... ok
+test apps::tests::app_name_validation ... ok
+test apps::tests::fake_graceful_failure_needs_force ... ok
+test apps::tests::from_saved_skips_invalid_names ... ok
+test apps::tests::normalize_strips_suffix_and_case ... ok
+test backoff::tests::clock_jitter_is_in_range ... ok
+test apps::tests::fake_open_then_close ... ok
+test backoff::tests::grows_exponentially_up_to_the_cap ... ok
+test backoff::tests::invalid_jitter_is_clamped ... ok
+test backoff::tests::jitter_picks_between_half_and_full ... ok
+test backoff::tests::reset_starts_over ... ok
+test client::tests::insecure_urls_are_refused_by_the_client ... ok
+test client::tests::tls_config_builds_without_global_provider ... ok
+test client::tests::small_frames_pass_through ... ok
+test client::tests::wait_flag_fires_even_if_already_set ... ok
+test backoff::tests::never_overflows_after_many_attempts ... ok
+test client::tests::oversized_response_becomes_too_large ... ok
+test client_state_machine::tests::first_run_asks_for_a_code_without_alarm ... ok
+test client_state_machine::tests::applied_result_says_exactly_what_happened ... ok
+test client_state_machine::tests::pairing_code_wins_over_vault ... ok
+test client_state_machine::tests::regression_m7_write_that_already_happened_is_not_reported_as_cancelled ... ok
+test client_state_machine::tests::regression_m7_write_that_did_not_start_is_a_plain_pause ... ok
+test client_state_machine::tests::regression_m7_read_only_tools_never_claim_to_have_applied ... ok
+test client_state_machine::tests::token_for_another_host_is_never_sent ... ok
+test client::tests::wait_paused_ignores_current_value_and_fires_on_next_pause ... ok
+test client_state_machine::tests::no_secret_means_no_auth_frame ... ok
+test client_state_machine::tests::token_is_used_only_for_the_paired_host ... ok
+test config::tests::corrupt_file_is_an_error ... ok
+test config::tests::missing_file_gives_default ... ok
+test config::tests::regression_a1_debug_ws_loopback_is_compared_as_a_real_url ... ok
+test config::tests::regression_a1_no_private_loopback_or_link_local_host ... ok
+test config::tests::regression_a1_ip_literal_is_refused_even_when_public ... ok
+test config::tests::regression_a1_token_is_bound_to_the_paired_host ... ok
+test config::tests::language_follows_locale_and_never_vietnamese ... ok
+test config::tests::private_ip_classification_covers_the_dangerous_ranges ... ok
+test config::tests::save_and_load_roundtrip ... ok
+test config::tests::unknown_or_missing_fields_use_defaults ... ok
+test config::tests::server_url_must_be_wss ... ok
+test config::tests::saved_file_has_no_secret_fields ... ok
+test handlers::tests::app_list_marks_allowed ... ok
+test handlers::tests::close_denied_or_not_running ... ok
+test handlers::tests::close_forces_only_after_graceful_failed_and_when_asked ... ok
+test handlers::tests::dangerous_extension_rules ... ok
+test handlers::tests::append_asks_confirmation_only_for_existing ... ok
+test handlers::tests::creates_file_and_refuses_second_create ... ok
+test handlers::tests::close_gracefully ... ok
+test handlers::tests::declined_overwrite_keeps_file ... ok
+test handlers::tests::declined_url_is_not_opened ... ok
+test handlers::tests::invalid_utf8_asks_for_base64 ... ok
+test handlers::tests::list_truncates_and_validates ... ok
+test handlers::tests::lists_entries_sorted_with_types ... ok
+test handlers::tests::open_allowed_app_is_verified ... ok
+test handlers::tests::log_records_actions_without_content ... ok
+test handlers::tests::negotiated_limit_is_smaller_than_default ... ok
+test handlers::tests::open_not_allowed_app_is_denied_without_touching_system ... ok
+test handlers::tests::open_path_respects_folders_and_blocks_executables ... ok
+test handlers::tests::open_unverified_when_app_never_shows_up ... ok
+test handlers::tests::open_url_rules_and_confirmation ... ok
+test handlers::tests::overwrite_asks_confirmation_and_is_atomic ... ok
+test handlers::tests::paused_answers_paused_for_every_tool ... ok
+test handlers::tests::read_limit_is_enforced ... ok
+test handlers::tests::reading_a_directory_is_not_a_file ... ok
+test handlers::tests::reads_base64_and_truncates ... ok
+test handlers::tests::paused_write_creates_nothing ... ok
+test handlers::tests::reads_utf8_file ... ok
+test handlers::tests::rejects_relative_parent_nul_and_sensitive ... ok
+test handlers::tests::unknown_param_is_invalid ... ok
+test handlers::tests::permission_is_checked_before_existence ... ok
+test handlers::tests::symlink_escaping_the_folder_is_denied ... ok
+test handlers::tests::windows_path_rules ... ok
+test handlers::tests::unknown_tool_is_unsupported ... ok
+test handlers::tests::utf8_cut_in_the_middle_drops_only_the_tail ... ok
+test log::tests::append_field_keeps_path_and_masks_secret ... ok
+test log::tests::format_utc_known_values ... ok
+test log::tests::handles_non_ascii_without_panicking ... ok
+test log::tests::keeps_normal_messages_untouched ... ok
+test log::tests::known_field_keeps_long_path ... ok
+test log::tests::invisible_control_classification_is_exact ... ok
+test log::tests::known_field_still_masks_explicit_secrets ... ok
+test handlers::tests::write_needs_existing_parent_and_refuses_directory ... ok
+test log::tests::redacts_bearer_and_authorization ... ok
+test log::tests::message_mode_and_field_mode_differ_only_on_long_words ... ok
+test log::tests::redacts_long_secret_looking_words ... ok
+test log::tests::redacts_key_value_pairs ... ok
+test log::tests::newlines_cannot_forge_lines ... ok
+test log::tests::regression_a3_message_mode_also_strips_invisible ... ok
+test log::tests::regression_a3_target_cannot_hide_its_own_extension ... ok
+test log::tests::rotate_now_starts_a_fresh_file ... ok
+test handlers::tests::write_validates_size_encoding_and_location ... ok
+test log::tests::regression_a3_requester_control_chars_become_spaces ... ok
+test log::tests::secrets_never_reach_the_file ... ok
+test pairing::tests::accepts_canonical_code ... ok
+test pairing::tests::rejects_ambiguous_symbols ... ok
+test pairing::tests::accepts_lowercase_spaces_and_missing_hyphen ... ok
+test pairing::tests::rejects_punctuation_and_non_ascii ... ok
+test pause::tests::clones_share_state ... ok
+test log::tests::tail_returns_last_lines_and_empty_when_missing ... ok
+test pairing::tests::rejects_wrong_length ... ok
+test pause::tests::paused_blocks_actions ... ok
+test permissions::tests::allows_existing_file_inside_folder ... ok
+test pause::tests::starts_active_by_default ... ok
+test pause::tests::toggle_returns_new_value ... ok
+test permissions::tests::normal_documents_are_not_denied_by_the_deny_list ... ok
+test permissions::tests::path_looks_sensitive_sees_every_component ... ok
+test log::tests::rotates_and_keeps_only_max_files ... ok
+test permissions::tests::regression_a2_credentials_json_and_pgpass_are_denied ... ok
+test permissions::tests::read_missing_file_inside_is_not_found ... ok
+test permissions::tests::regression_a2_keychains_folder_inside_released_folder_is_denied ... ok
+test permissions::tests::outside_path_that_does_not_exist_is_denied_not_not_found ... ok
+test permissions::tests::rejects_parent_component_even_if_it_stays_inside ... ok
+test permissions::tests::rejects_path_outside_folders ... ok
+test permissions::tests::rejects_relative_path ... ok
+test permissions::tests::regression_a2_private_key_by_extension_is_denied ... ok
+test permissions::tests::regression_a2_sensitive_extension_also_blocks_write ... ok
+test permissions::tests::sensitive_files_denied ... ok
+test permissions::tests::sensitive_name_helper_matches_the_rules ... ok
+test permissions::tests::sensitive_folder_denied_even_inside_allowed_folder ... ok
+test permissions::tests::write_new_file_in_existing_folder_is_allowed ... ok
+test permissions::tests::sibling_with_same_prefix_is_not_inside ... ok
+test platform::tests::linux_controller_is_unsupported ... ok
+test platform::tests::parses_ps_output_with_spaces_and_dedup ... ok
+test platform::tests::display_name_keeps_case ... ok
+test permissions::tests::write_new_file_in_missing_subfolder_is_not_found ... ok
+test platform::tests::parses_tasklist_csv ... ok
+test platform::tests::pids_match_by_normalized_name ... ok
+test protocol::tests::action_log_has_no_content_and_needs_known_tool ... ok
+test protocol::tests::new_ids_are_valid_and_unique ... ok
+test protocol::tests::parses_ping_cancel_revoked_and_error ... ok
+test protocol::tests::hello_with_pairing_code_matches_schema_shape ... ok
+test protocol::tests::parses_request_with_defaults ... ok
+test protocol::tests::hello_with_token_uses_token_method ... ok
+test protocol::tests::rejects_wrong_version_bad_id_and_junk ... ok
+test protocol::tests::limits_clamp_never_exceeds_local ... ok
+test protocol::tests::rejects_oversized_frame ... ok
+test protocol::tests::request_needs_object_params ... ok
+test protocol::tests::rfc3339_known_values ... ok
+test protocol::tests::response_frames_have_expected_shape ... ok
+test protocol::tests::request_timeout_is_clamped_and_label_truncated ... ok
+test protocol::tests::token_fixture_has_43_chars ... ok
+test protocol::tests::tool_roundtrip ... ok
+test protocol::tests::valid_id_rules ... ok
+test protocol::tests::unknown_type_is_ignored ... ok
+test protocol::tests::welcome_clamps_limits_to_local_ceiling ... ok
+test protocol::tests::welcome_rejects_bad_token_and_heartbeat ... ok
+test sanitize::tests::label_is_truncated_by_chars_not_bytes ... ok
+test sanitize::tests::label_loses_control_and_direction_chars ... ok
+test sanitize::tests::short_name_rejects_space_dot_and_empty ... ok
+test session::tests::close_codes_map_to_dispositions ... ok
+test session::tests::pairing_error_while_using_token_resyncs_the_vault ... ok
+test protocol::tests::welcome_takes_smaller_server_limit ... ok
+test session::tests::pairing_list_from_protocol_section_11_asks_for_a_new_code ... ok
+test session::tests::pairing_problems_ask_for_a_new_code ... ok
+test session::tests::unknown_errors_retry_with_backoff ... ok
+test session::tests::token_problems_clear_the_token ... ok
+test session::tests::version_and_replaced_do_not_loop ... ok
+test vault::tests::corrupt_storage_is_an_error ... ok
+test vault::tests::debug_never_shows_secret ... ok
+test vault::tests::delete_is_idempotent ... ok
+test session::tests::rate_limit_respects_retry_after_but_not_while_pairing ... ok
+test session::tests::token_problem_wins_over_pairing_hint ... ok
+test vault::tests::legacy_token_without_host_is_accepted_but_never_matches ... ok
+test vault::tests::regression_a1_token_does_not_travel_to_another_host ... ok
+test vault::tests::save_overwrites_previous_token ... ok
+test vault::tests::save_load_delete_roundtrip ... ok
+test vault::tests::storage_format_keeps_host_and_token_together ... ok
+
+test result: ok. 166 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.09s
+
+     Running tests/apps_e_plataforma.rs (target/debug/build/cortex-desktop-core/8e4ff7e122bc11fc/out/apps_e_plataforma-8e4ff7e122bc11fc)
+
+running 12 tests
+test closing_app_that_user_did_not_release_is_denied ... ok
+test closing_app_that_is_not_running_is_not_found ... ok
+test dangerous_urls_are_refused_before_confirmation ... ok
+test closing_running_app_is_graceful_then_forced_only_when_asked ... ok
+test opening_app_that_is_not_installed_fails ... ok
+test app_list_marks_allowed_and_respects_scope ... ok
+test opening_app_that_user_did_not_release_never_reaches_the_system ... ok
+test executable_files_are_never_opened_even_inside_released_folder ... ok
+test opening_released_app_asks_the_platform_and_verifies ... ok
+test unknown_tool_and_unknown_param_return_standard_codes ... ok
+test paused_app_actions_never_reach_the_platform ... ok
+test opening_url_asks_confirmation_and_respects_decline ... ok
+
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/cliente_e_backoff.rs (target/debug/build/cortex-desktop-core/0322ae4d88266bb6/out/cliente_e_backoff-0322ae4d88266bb6)
+
+running 8 tests
+test backoff_grows_and_saturates ... ok
+test backoff_reset_starts_over ... ok
+test frame_over_limit_without_tool_still_answers_with_id ... ok
+test backoff_jitter_is_between_half_and_full ... ok
+test frame_under_limit_passes_untouched ... ok
+test frame_over_limit_becomes_standard_too_large ... ok
+test protocol_constants_are_the_documented_ones ... ok
+test tls_config_builds_with_explicit_provider ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/log_local.rs (target/debug/build/cortex-desktop-core/bb8c542110bf24e6/out/log_local-bb8c542110bf24e6)
+
+running 9 tests
+test known_field_mode_still_masks_secrets ... ok
+test audit_line_keeps_short_target_and_tool ... ok
+test long_path_stays_readable_in_audit_line ... ok
+test long_words_are_masked_in_free_message ... ok
+test missing_file_has_empty_tail ... ok
+test newlines_cannot_forge_log_lines ... ok
+test secrets_never_reach_the_file ... ok
+test tail_returns_last_lines_in_order ... ok
+test rotation_keeps_bounded_number_of_files ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests/pareamento_e_cofre.rs (target/debug/build/cortex-desktop-core/0c0d5cc61aec03f3/out/pareamento_e_cofre-0c0d5cc61aec03f3)
+
+running 13 tests
+test close_codes_map_to_the_right_pairing_decision ... ok
+test pairing_code_is_normalized_for_typing_errors ... ok
+test config_file_has_no_place_for_a_secret ... ok
+test client_refuses_to_start_with_an_insecure_url ... ok
+test pairing_code_is_validated_before_it_reaches_the_network ... ok
+test pairing_code_rejects_ambiguous_symbols_and_wrong_length ... ok
+test regression_a1_vaulted_token_is_bound_to_its_host ... ok
+test rejected_token_clears_the_vault_and_returns_to_pairing ... ok
+test secret_never_shows_in_debug ... ok
+test wrong_or_expired_pairing_code_asks_for_a_new_code ... ok
+test server_url_must_be_wss_and_there_is_no_way_to_disable_tls ... ok
+test vault_is_reached_through_a_trait_so_the_system_keychain_can_drop_in ... ok
+test vault_stores_reads_and_deletes_the_token ... ok
+
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/permissoes.rs (target/debug/build/cortex-desktop-core/9739e9a5e5935ab3/out/permissoes-9739e9a5e5935ab3)
+
+running 16 tests
+test dangling_symlink_is_refused_for_write ... ok
+test audit_log_keeps_tool_and_never_content ... ok
+test allowed_folder_reads_and_writes_inside ... ok
+test confirmations_are_asked_only_for_sensitive_actions ... ok
+test negotiated_limit_lower_than_local_wins ... ok
+test folder_not_released_is_denied_before_existence_is_known ... ok
+test parent_component_is_refused_even_when_it_lands_inside ... ok
+test file_larger_than_one_mib_is_truncated_on_read ... ok
+test paused_blocks_every_tool_and_creates_nothing ... ok
+test file_larger_than_one_mib_is_refused_on_write ... ok
+test relative_path_is_refused ... ok
+test sibling_folder_with_same_prefix_is_not_inside ... ok
+test symlink_pointing_outside_the_folder_is_denied ... ok
+test sensitive_folders_and_files_are_denied_even_inside_released_folder ... ok
+test unpausing_restores_actions ... ok
+test symlink_inside_the_same_folder_is_readable_but_never_writable ... ok
+
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests/protocolo.rs (target/debug/build/cortex-desktop-core/58b38cef3c9ab453/out/protocolo-58b38cef3c9ab453)
+
+running 19 tests
+test debug_of_secret_never_shows_the_value ... ok
+test error_codes_are_the_standard_strings ... ok
+test events_carry_no_content_and_no_paths ... ok
+test cancel_ping_pong_revoked_and_error_roundtrip ... ok
+test frame_over_two_mib_is_rejected_before_parsing ... ok
+test limits_local_ceiling_is_the_documented_one ... ok
+test hello_with_pairing_code_carries_method_and_code ... ok
+test malformed_envelopes_are_rejected_with_the_right_reason ... ok
+test hello_with_token_carries_method_and_token_and_marks_paused ... ok
+test request_frame_is_validated ... ok
+test response_above_frame_limit_becomes_too_large ... ok
+test token_rules ... ok
+test response_frames_are_well_formed ... ok
+test tool_names_roundtrip_and_unknown_is_none ... ok
+test generated_ids_are_valid_and_unique ... ok
+test welcome_clamps_server_limits_to_local_ceiling ... ok
+test welcome_takes_smaller_server_limit ... ok
+test welcome_validation_rejects_bad_values ... ok
+test unknown_type_is_ignored_not_fatal ... ok
+
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/seguranca_regressao.rs (target/debug/build/cortex-desktop-core/0da5d160f6b61ca3/out/seguranca_regressao-0da5d160f6b61ca3)
+
+running 12 tests
+test regression_a1_vault_keeps_token_tied_to_host ... ok
+test regression_a1_only_public_dns_name_is_accepted ... ok
+test regression_a2_path_that_looks_sensitive_is_flagged_for_confirmation ... ok
+test regression_a1_token_never_follows_a_new_host ... ok
+test regression_a2_keychains_inside_released_folder_is_denied ... ok
+test regression_a3_protocol_rejects_tool_name_with_odd_chars ... ok
+test regression_a3_log_line_cannot_be_reordered_or_forged ... ok
+test regression_a3_protocol_sanitizes_requester_label ... ok
+test regression_a2_deny_list_does_not_break_normal_documents ... ok
+test regression_a3_redact_target_still_masks_secrets ... ok
+test regression_a2_private_key_and_credentials_names_are_denied ... ok
+test regression_m7_write_before_pause_is_reported_as_applied ... ok
+
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+   Doc-tests cortex_desktop_core
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

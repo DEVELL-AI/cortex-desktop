@@ -1,13 +1,13 @@
 [package]
-name = "cortex-desktop-app"
+name = "cortex-desktop"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 authors.workspace = true
-description = "App de bandeja do Cortex Desktop: pareamento, apps, arquivos e log"
+description = "Casca Tauri do Cortex Desktop: bandeja, janela, cofre do sistema"
 
 [lib]
-name = "cortex_desktop_app_lib"
+name = "cortex_desktop"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
@@ -15,16 +15,10 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 cortex-desktop-core = { path = "../core" }
-tauri = { version = "2", features = ["tray-icon"] }
+tauri = { version = "2", features = ["tray-icon", "image-png"] }
 tauri-plugin-dialog = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# Cofre do sistema: Keychain no macOS, Credential Manager no Windows.
+keyring = { version = "3", features = ["apple-native", "windows-native"] }
 tokio = { version = "1", features = ["rt-multi-thread"] }
-
-[target.'cfg(target_os = "macos")'.dependencies]
-# Keychain do macOS.
-keyring = { version = "3", default-features = false, features = ["apple-native"] }
-
-[target.'cfg(windows)'.dependencies]
-# Gerenciador de Credenciais do Windows.
-keyring = { version = "3", default-features = false, features = ["windows-native"] }

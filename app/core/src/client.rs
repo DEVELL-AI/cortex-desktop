@@ -38,12 +38,13 @@ use crate::handlers::{Dispatcher, ToolReport};
 use crate::log::Level;
 use crate::pairing::{normalize_code, PairingError};
 use crate::pause::PauseState;
+pub use crate::protocol::DeviceInfo;
 use crate::protocol::{
-    self, close_code, Auth, DeviceInfo, ErrorCode, Inbound, IncomingRequest, Limits, ParseError, Tool,
+    self, close_code, Auth, ErrorCode, Inbound, IncomingRequest, Limits, ParseError, Tool,
     ToolError, Welcome, MAX_CONCURRENT_REQUESTS, MAX_FRAME_BYTES, MIN_TIMEOUT_MS, SUBPROTOCOL,
 };
 use crate::session::{classify_close_code, classify_server_error, Disposition};
-use crate::vault::{SecretString, TokenVault};
+use crate::vault::{SecretString, StoredToken, TokenVault};
 
 /// Sessão que durou menos que isto não zera o backoff (evita martelar o servidor).
 const STABLE_SESSION: Duration = Duration::from_secs(30);
@@ -294,6 +295,20 @@ impl Client {
         }
     }
 
+    /// Diz se o token do cofre pertence ao host configurado agora.
+    ///
+    /// Falso quando o host gravado está vazio (versão antiga do cofre) ou é
+    /// outro: nesse caso o app pede código novo em vez de mandar o segredo.
+    fn stored_token_matches(&self, stored: &StoredToken) -> bool {
+        let Ok(url) = Url::parse(self.settings.server_url.trim()) else {
+            return false;
+        };
+        let Some(host) = crate::config::server_host(&url) else {
+            return false;
+        };
+        !stored.host().is_empty() && stored.host() == host
+    }
+
     /// Escolhe como autenticar. Código novo tem prioridade sobre o token.
     /// Sem nenhum dos dois, fica esperando o usuário. `None` = encerrar.
     async fn pick_auth(&self, reason: PairingReason) -> Option<Auth> {
@@ -305,7 +320,19 @@ impl Client {
                 return Some(Auth::PairingCode(code));
             }
             match self.vault.load() {
-                Ok(Some(token)) => return Some(Auth::Token(token)),
+                Ok(Some(stored)) if self.stored_token_matches(&stored) => {
+                    return Some(Auth::Token(stored.token().clone()));
+                }
+                Ok(Some(stored)) => {
+                    // A-1: token de outro host (ou sem host) nunca é enviado.
+                    let gravado = if stored.host().is_empty() { "sem host" } else { stored.host() };
+                    self.note(Level::Warn, &format!("token guardado é de outro servidor ({gravado}); peço pareamento novo"));
+                    self.emit(Status::NeedsPairing(reason));
+                    tokio::select! {
+                        _ = self.pairing_notify.notified() => {}
+                        _ = wait_flag(self.shutdown_tx.subscribe()) => return None,
+                    }
+                }
                 Ok(None) => {
                     self.emit(Status::NeedsPairing(reason));
                     tokio::select! {
@@ -438,7 +465,6 @@ impl Client {
         request
             .headers_mut()
             .insert("Sec-WebSocket-Protocol", HeaderValue::from_static(SUBPROTOCOL));
-        // Limite de quadro e de mensagem iguais ao do protocolo: nada maior é aceito.
         let ws_config = WebSocketConfig {
             max_message_size: Some(MAX_FRAME_BYTES),
             max_frame_size: Some(MAX_FRAME_BYTES),
@@ -549,9 +575,15 @@ impl Client {
 
         // Primeiro pareamento: o token vem uma única vez; sem cofre, o pareamento seria perdido.
         if using_pairing {
+            // O token passa a valer só para o host onde foi pareado (A-1).
+            let pair_host = Url::parse(self.settings.server_url.trim())
+                .ok()
+                .and_then(|url| crate::config::server_host(&url))
+                .unwrap_or_default();
             match &welcome.token {
                 Some(token) => {
-                    if let Err(error) = self.vault.save(token) {
+                    let stored = StoredToken::new(pair_host, token.clone());
+                    if let Err(error) = self.vault.save(&stored) {
                         self.note(Level::Error, &format!("não foi possível guardar o token: {error}"));
                         finish_writer(&out_tx, writer).await;
                         let mut outcome = SessionOutcome::early(Disposition::NeedsNewPairingCode);

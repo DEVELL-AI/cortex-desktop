@@ -117,6 +117,24 @@ pub struct ToolReport {
 }
 
 impl ToolReport {
+    /// Quadro que o cliente manda de volta para o servidor com este resultado.
+    ///
+    /// Existe para que o teste de regressão possa ver a resposta REAL que sai
+    /// daqui, e não uma reconstrução parecida dela.
+    pub fn response_frame(&self, id: &str) -> String {
+        match &self.outcome {
+            Ok(value) => match self.tool {
+                Some(tool) => crate::protocol::response_ok(id, tool, value.clone()),
+                None => crate::protocol::response_err(
+                    id,
+                    None,
+                    &ToolError::new(ErrorCode::Internal, "resposta sem ferramenta"),
+                ),
+            },
+            Err(error) => crate::protocol::response_err(id, self.tool, error),
+        }
+    }
+
     pub fn error(tool: Option<Tool>, code: ErrorCode, message: &str) -> Self {
         Self {
             tool,
@@ -807,6 +825,16 @@ impl Dispatcher {
                     return Err(denied("app não liberado pelo usuário"));
                 }
                 self.ensure_active()?;
+                let installed = self
+                    .controller
+                    .list_installed()
+                    .map_err(|e| self.map_app_error(e))?;
+                if !installed
+                    .iter()
+                    .any(|name| normalize_app_name(name) == normalize_app_name(&p.target))
+                {
+                    return Err(ToolError::new(ErrorCode::NotFound, "app não encontrado"));
+                }
                 self.controller.open_app(&p.target).map_err(|e| self.map_app_error(e))?;
                 let name = p.target.clone();
                 let verified = self.wait_until(self.options.open_wait, || self.is_running(&name));
@@ -833,6 +861,13 @@ impl Dispatcher {
                 let real = self.resolve(&p.target, Access::Read)?;
                 if dangerous_extension(&real) {
                     return Err(denied("tipo de arquivo que executa código não pode ser aberto"));
+                }
+                // M-4: caminho com cara de segredo (`.ssh`, `keys`, `chave.pem`)
+                // não é aberto no app padrão, que mostraria o conteúdo na tela.
+                if crate::permissions::path_looks_sensitive(&real) {
+                    return Err(denied(
+                        "o caminho parece guardar segredo; abrir no app padrão exporia o conteúdo",
+                    ));
                 }
                 let meta = fs::symlink_metadata(&real).map_err(|e| map_io(&e))?;
                 if !meta.is_file() && !meta.is_dir() {

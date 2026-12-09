@@ -1,7 +1,9 @@
-//! Janela de confirmação para ações sensíveis.
+//! Caixa de confirmação do shell para as ações sensíveis.
 //!
-//! A pergunta vai para a interface do app e a resposta volta pelo canal. O laço
-//! de conexão fica bloqueado esperando; sem resposta no prazo, vale NEGAR.
+//! O núcleo (`cortex_desktop_core::handlers::Confirmer`) decide QUANDO pedir
+//! confirmação; aqui só mostramos a caixa do sistema e esperamos a resposta.
+//! Enquanto o usuário não responde, a chamada fica bloqueada (ela roda em
+//! `spawn_blocking` do lado do cliente).
 
 use std::sync::mpsc;
 use std::time::Duration;
@@ -9,15 +11,14 @@ use std::time::Duration;
 use cortex_desktop_core::config::Language;
 use cortex_desktop_core::handlers::{ConfirmRequest, Confirmer};
 use tauri::{AppHandle, Manager};
-use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
+use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 
 use crate::i18n;
 use crate::state::AppState;
 
-/// Quanto tempo a janela espera a resposta do usuário antes de negar.
+/// Quanto tempo a caixa fica aberta esperando resposta. Sem resposta vale não.
 const CONFIRM_TIMEOUT: Duration = Duration::from_secs(120);
 
-/// Confirmação de verdade, com janela na tela do app.
 pub struct ShellConfirmer {
     app: AppHandle,
 }
@@ -26,39 +27,40 @@ impl ShellConfirmer {
     pub fn new(app: AppHandle) -> Self {
         Self { app }
     }
+
+    fn language(&self) -> Language {
+        self.app
+            .try_state::<AppState>()
+            .map(|estado| estado.language())
+            .unwrap_or(Language::PtBr)
+    }
 }
 
 impl Confirmer for ShellConfirmer {
     fn confirm(&self, request: &ConfirmRequest) -> bool {
-        let idioma = self
-            .app
-            .try_state::<AppState>()
-            .map(|estado| estado.language())
-            .unwrap_or(Language::PtBr);
-        let titulo = i18n::texts(idioma).confirm_title.to_string();
-        let texto = i18n::confirm_text(idioma, request);
-        ask(&self.app, &titulo, &texto)
+        let idioma = self.language();
+        ask(
+            &self.app,
+            i18n::confirm_body(idioma, request),
+            i18n::texts(idioma),
+        )
     }
 }
 
-/// Pergunta sim/não na tela. Devolve `false` se a janela não puder aparecer.
-pub fn ask(app: &AppHandle, title: &str, message: &str) -> bool {
+/// Mostra a caixa e devolve a resposta. Fecha junto com o app, de propósito:
+/// o usuário sempre vê o que foi pedido antes de permitir.
+pub fn ask(app: &AppHandle, body: String, texts: &i18n::ShellTexts) -> bool {
     let (tx, rx) = mpsc::channel::<bool>();
-    let alvo = app.clone();
-    let titulo = title.to_string();
-    let texto = message.to_string();
-    let agendou = app.run_on_main_thread(move || {
-        alvo.dialog()
-            .message(texto)
-            .title(titulo)
-            .buttons(MessageDialogButtons::OkCancel)
-            .show(move |confirmado| {
-                // Se a janela sumir sem resposta, o canal fecha e o `recv` abaixo falha: nega.
-                let _ = tx.send(confirmado);
-            });
-    });
-    if agendou.is_err() {
-        return false;
-    }
+    app.dialog()
+        .message(body)
+        .title(texts.confirm_title)
+        .kind(MessageDialogKind::Warning)
+        .buttons(MessageDialogButtons::OkCancelCustom(
+            texts.confirm_accept.to_string(),
+            texts.confirm_refuse.to_string(),
+        ))
+        .show(move |permitido| {
+            let _ = tx.send(permitido);
+        });
     rx.recv_timeout(CONFIRM_TIMEOUT).unwrap_or(false)
 }

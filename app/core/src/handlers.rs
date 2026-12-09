@@ -1,0 +1,1364 @@
+//! Despachante das ferramentas (`app_*` e `file_*`).
+//!
+//! Toda ferramenta passa por aqui e SEMPRE nesta ordem:
+//! 1. Pausar: com o app pausado, qualquer request (inclusive `app_list` e
+//!    ferramenta desconhecida) recebe `paused`;
+//! 2. ferramenta conhecida e parâmetros válidos (`unsupported_tool`, `invalid_params`);
+//! 3. permissão (pastas liberadas e apps liberados), ANTES de saber se existe;
+//! 4. a ação em si, com limites de tamanho e confirmação para ação sensível.
+//!
+//! Cada request vira uma linha no log local (quando, quem pediu, ferramenta,
+//! alvo, resultado). O conteúdo de arquivo e os segredos NUNCA entram no log.
+//!
+//! O código aqui é síncrono e bloqueante; o cliente WebSocket o roda em
+//! `spawn_blocking` com prazo (`timeout_ms`).
+
+use std::fs;
+use std::io::{self, Read, Write};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, RwLock};
+use std::thread;
+use std::time::{Duration, Instant, UNIX_EPOCH};
+
+use base64::engine::general_purpose::STANDARD as BASE64;
+use base64::Engine as _;
+use serde::de::DeserializeOwned;
+use serde::Deserialize;
+use serde_json::{json, Value};
+use url::Url;
+
+use crate::apps::{normalize_app_name, valid_app_name, AllowedApps, AppController, AppError, MAX_APPS_LISTED};
+use crate::log::{Level, LocalLog};
+use crate::pause::PauseState;
+use crate::permissions::{Access, FolderPermissions, PermissionError};
+use crate::protocol::{
+    rfc3339_utc, ErrorCode, IncomingRequest, Limits, Tool, ToolError, MAX_PATH_LEN,
+};
+
+static TMP_COUNTER: AtomicU64 = AtomicU64::new(1);
+
+/// Ações sensíveis que pedem confirmação na tela do app.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConfirmAction {
+    OverwriteFile,
+    AppendFile,
+    OpenUrl,
+    OpenPath,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConfirmRequest {
+    pub action: ConfirmAction,
+    /// O que será afetado (caminho ou URL), para mostrar na janela.
+    pub target: String,
+    /// Quem pediu, para mostrar na janela.
+    pub requester: Option<String>,
+}
+
+/// Janela de confirmação. O shell Tauri implementa de verdade (bloqueia até o
+/// usuário responder; sem resposta no prazo vale `false`).
+pub trait Confirmer: Send + Sync {
+    fn confirm(&self, request: &ConfirmRequest) -> bool;
+}
+
+/// Nega tudo. É o padrão seguro enquanto não há janela de confirmação.
+pub struct DenyAll;
+
+impl Confirmer for DenyAll {
+    fn confirm(&self, _request: &ConfirmRequest) -> bool {
+        false
+    }
+}
+
+/// Aceita tudo. SÓ para testes.
+pub struct AllowAll;
+
+impl Confirmer for AllowAll {
+    fn confirm(&self, _request: &ConfirmRequest) -> bool {
+        true
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct DispatcherOptions {
+    /// Quanto esperar o app aparecer em execução depois de `app_open`.
+    pub open_wait: Duration,
+    /// Quanto esperar o app sumir depois de `app_close`.
+    pub close_wait: Duration,
+}
+
+impl Default for DispatcherOptions {
+    fn default() -> Self {
+        Self {
+            open_wait: Duration::from_secs(3),
+            close_wait: Duration::from_secs(3),
+        }
+    }
+}
+
+impl DispatcherOptions {
+    /// Sem espera (testes).
+    pub fn instant() -> Self {
+        Self {
+            open_wait: Duration::ZERO,
+            close_wait: Duration::ZERO,
+        }
+    }
+}
+
+/// Resultado de um request, já com o alvo para o log.
+#[derive(Debug, Clone)]
+pub struct ToolReport {
+    pub tool: Option<Tool>,
+    /// Alvo da ação (caminho, host ou nome do app). Nunca conteúdo.
+    pub target: Option<String>,
+    pub outcome: Result<Value, ToolError>,
+}
+
+impl ToolReport {
+    pub fn error(tool: Option<Tool>, code: ErrorCode, message: &str) -> Self {
+        Self {
+            tool,
+            target: None,
+            outcome: Err(ToolError::new(code, message)),
+        }
+    }
+}
+
+type ToolResult = Result<Value, ToolError>;
+
+pub struct Dispatcher {
+    perms: Arc<RwLock<FolderPermissions>>,
+    allowed_apps: Arc<RwLock<AllowedApps>>,
+    controller: Arc<dyn AppController>,
+    confirmer: Arc<dyn Confirmer>,
+    pause: PauseState,
+    log: Arc<LocalLog>,
+    limits: RwLock<Limits>,
+    options: DispatcherOptions,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+struct AppListParams {
+    #[serde(default)]
+    scope: ListScope,
+}
+
+#[derive(Deserialize, Default, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+enum ListScope {
+    Installed,
+    Running,
+    #[default]
+    All,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AppOpenParams {
+    target: String,
+    #[serde(default)]
+    kind: OpenKind,
+}
+
+#[derive(Deserialize, Default, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+enum OpenKind {
+    #[default]
+    Name,
+    Url,
+    Path,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AppCloseParams {
+    name: String,
+    #[serde(default)]
+    force: bool,
+}
+
+#[derive(Deserialize, Default, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+enum Encoding {
+    #[default]
+    Utf8,
+    Base64,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FileReadParams {
+    path: String,
+    #[serde(default)]
+    encoding: Encoding,
+    max_bytes: Option<u64>,
+}
+
+#[derive(Deserialize, Default, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+enum WriteMode {
+    #[default]
+    Create,
+    Overwrite,
+    Append,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FileWriteParams {
+    path: String,
+    content: String,
+    #[serde(default)]
+    encoding: Encoding,
+    #[serde(default)]
+    mode: WriteMode,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FileListParams {
+    path: String,
+    max_entries: Option<u64>,
+}
+
+fn parse_params<T: DeserializeOwned>(params: &Value) -> Result<T, ToolError> {
+    serde_json::from_value(params.clone())
+        .map_err(|_| ToolError::new(ErrorCode::InvalidParams, "parâmetros inválidos para esta ferramenta"))
+}
+
+fn invalid(message: &str) -> ToolError {
+    ToolError::new(ErrorCode::InvalidParams, message)
+}
+
+fn denied(message: &str) -> ToolError {
+    ToolError::new(ErrorCode::PermissionDenied, message)
+}
+
+/// Traduz a recusa de permissão para o código do protocolo, sem revelar caminhos.
+fn map_permission(error: PermissionError) -> ToolError {
+    match error {
+        PermissionError::NotAbsolute => invalid("o caminho precisa ser absoluto"),
+        PermissionError::ParentComponent => denied("caminhos com '..' são recusados"),
+        PermissionError::OutsideAllowed => denied("caminho fora das pastas liberadas"),
+        PermissionError::Sensitive => denied("pasta ou arquivo sensível não pode ser acessado"),
+        PermissionError::Symlink => denied("symlink não permitido neste caminho"),
+        PermissionError::NotFound => ToolError::new(ErrorCode::NotFound, "caminho não encontrado"),
+        PermissionError::InvalidFolder => invalid("pasta inválida"),
+        PermissionError::Io(_) => ToolError::new(ErrorCode::Internal, "falha ao acessar o caminho"),
+    }
+}
+
+fn map_io(error: &io::Error) -> ToolError {
+    match error.kind() {
+        io::ErrorKind::NotFound => ToolError::new(ErrorCode::NotFound, "não encontrado"),
+        io::ErrorKind::PermissionDenied => denied("o sistema negou o acesso"),
+        io::ErrorKind::AlreadyExists => ToolError::new(ErrorCode::AlreadyExists, "o arquivo já existe"),
+        _ => ToolError::new(ErrorCode::Internal, "falha de leitura ou gravação"),
+    }
+}
+
+/// Regras de caminho que só valem no Windows (seção 8.2 do protocolo): UNC,
+/// dispositivo, `\\?\`, fluxo alternativo (`:`), nome reservado e nome que
+/// termina em ponto ou espaço.
+pub fn windows_path_forbidden(path: &str) -> bool {
+    let norm = path.replace('/', "\\");
+    if norm.starts_with("\\\\") {
+        return true;
+    }
+    let bytes = norm.as_bytes();
+    let has_drive = bytes.len() >= 2 && bytes[1] == b':';
+    if has_drive && !bytes[0].is_ascii_alphabetic() {
+        return true;
+    }
+    let rest = if has_drive { &norm[2..] } else { &norm[..] };
+    if rest.contains(':') {
+        return true;
+    }
+    const RESERVED: &[&str] = &["CON", "PRN", "AUX", "NUL", "CLOCK$"];
+    for component in rest.split('\\') {
+        if component.is_empty() || component == "." || component == ".." {
+            continue;
+        }
+        if component.ends_with(' ') || component.ends_with('.') {
+            return true;
+        }
+        let stem = component.split('.').next().unwrap_or("").trim().to_uppercase();
+        let is_numbered = (stem.starts_with("COM") || stem.starts_with("LPT"))
+            && stem.len() == 4
+            && matches!(stem.as_bytes()[3], b'1'..=b'9');
+        if RESERVED.contains(&stem.as_str()) || is_numbered {
+            return true;
+        }
+    }
+    false
+}
+
+/// Extensões que EXECUTAM código quando abertas pelo sistema. `app_open` com
+/// `kind=path` nunca abre estas.
+pub fn dangerous_extension(path: &Path) -> bool {
+    const DANGEROUS: &[&str] = &[
+        "exe", "com", "bat", "cmd", "msi", "msp", "ps1", "psm1", "vbs", "vbe", "js", "jse", "wsf",
+        "wsh", "scr", "lnk", "url", "hta", "reg", "dll", "jar", "app", "command", "sh", "pkg",
+        "dmg", "workflow", "scpt", "scptd", "action", "terminal", "webloc", "inetloc", "pif",
+        "cpl", "msc", "appref-ms", "chm",
+    ];
+    let has_bad_ext = path
+        .extension()
+        .map(|e| DANGEROUS.contains(&e.to_string_lossy().to_lowercase().as_str()))
+        .unwrap_or(false);
+    // Pacote `.app` em qualquer nível do caminho.
+    let inside_app_bundle = path
+        .components()
+        .any(|c| c.as_os_str().to_string_lossy().to_lowercase().ends_with(".app"));
+    has_bad_ext || inside_app_bundle
+}
+
+fn truncate_chars(text: &str, max: usize) -> String {
+    text.chars().take(max).collect()
+}
+
+impl Dispatcher {
+    pub fn new(
+        perms: Arc<RwLock<FolderPermissions>>,
+        allowed_apps: Arc<RwLock<AllowedApps>>,
+        controller: Arc<dyn AppController>,
+        confirmer: Arc<dyn Confirmer>,
+        pause: PauseState,
+        log: Arc<LocalLog>,
+        options: DispatcherOptions,
+    ) -> Self {
+        Self {
+            perms,
+            allowed_apps,
+            controller,
+            confirmer,
+            pause,
+            log,
+            limits: RwLock::new(Limits::local()),
+            options,
+        }
+    }
+
+    /// Aplica os limites negociados no `welcome` (já limitados ao teto local).
+    pub fn set_limits(&self, limits: Limits) {
+        *self.limits.write().unwrap_or_else(|p| p.into_inner()) = limits.clamp_to(&Limits::local());
+    }
+
+    fn limits(&self) -> Limits {
+        *self.limits.read().unwrap_or_else(|p| p.into_inner())
+    }
+
+    /// Executa um request e registra no log local.
+    pub fn handle(&self, req: &IncomingRequest) -> ToolReport {
+        let tool = Tool::parse(&req.tool_name);
+        let mut target: Option<String> = None;
+        let outcome = self.run(tool, req, &mut target);
+        self.audit(req, &target, &outcome);
+        ToolReport { tool, target, outcome }
+    }
+
+    /// Registra no log local um request que terminou fora do despachante
+    /// (prazo estourado ou cancelado).
+    pub fn log_abort(&self, req: &IncomingRequest, code: ErrorCode) {
+        let line = format!(
+            "request id={} tool={} requester={} result=error:{}",
+            req.id,
+            truncate_chars(&req.tool_name, 40),
+            req.requester.as_deref().unwrap_or("-"),
+            code.as_str()
+        );
+        let _ = self.log.append(Level::Warn, &line);
+    }
+
+    /// Escreve uma linha de diagnóstico no log local (sem segredos).
+    pub fn note(&self, level: Level, message: &str) {
+        let _ = self.log.append(level, message);
+    }
+
+    fn audit(&self, req: &IncomingRequest, target: &Option<String>, outcome: &ToolResult) {
+        let (level, result) = match outcome {
+            Ok(value) => {
+                let size = value
+                    .get("bytes_written")
+                    .or_else(|| value.get("size"))
+                    .and_then(Value::as_u64);
+                let text = match size {
+                    Some(n) => format!("ok bytes={n}"),
+                    None => "ok".to_owned(),
+                };
+                (Level::Info, text)
+            }
+            Err(e) => (Level::Warn, format!("error:{}", e.code.as_str())),
+        };
+        let line = format!(
+            "request id={} tool={} target={} requester={} result={}",
+            req.id,
+            truncate_chars(&req.tool_name, 40),
+            target.as_deref().unwrap_or("-"),
+            req.requester.as_deref().unwrap_or("-"),
+            result
+        );
+        let _ = self.log.append(level, &line);
+    }
+
+    fn run(&self, tool: Option<Tool>, req: &IncomingRequest, target: &mut Option<String>) -> ToolResult {
+        self.ensure_active()?;
+        let tool = tool.ok_or_else(|| ToolError::new(ErrorCode::UnsupportedTool, "ferramenta desconhecida"))?;
+        match tool {
+            Tool::AppList => self.app_list(parse_params(&req.params)?),
+            Tool::AppOpen => self.app_open(req, parse_params(&req.params)?, target),
+            Tool::AppClose => self.app_close(parse_params(&req.params)?, target),
+            Tool::FileRead => self.file_read(parse_params(&req.params)?, target),
+            Tool::FileWrite => self.file_write(req, parse_params(&req.params)?, target),
+            Tool::FileList => self.file_list(parse_params(&req.params)?, target),
+        }
+    }
+
+    fn ensure_active(&self) -> Result<(), ToolError> {
+        self.pause
+            .ensure_active()
+            .map_err(|_| ToolError::new(ErrorCode::Paused, "o app está pausado"))
+    }
+
+    fn confirm(
+        &self,
+        action: ConfirmAction,
+        target: &str,
+        req: &IncomingRequest,
+    ) -> Result<(), ToolError> {
+        let request = ConfirmRequest {
+            action,
+            target: truncate_chars(target, 300),
+            requester: req.requester.clone(),
+        };
+        if self.confirmer.confirm(&request) {
+            Ok(())
+        } else {
+            Err(ToolError::new(ErrorCode::UserDeclined, "o usuário não confirmou a ação"))
+        }
+    }
+
+    // ---------- caminhos ----------
+
+    fn check_path_text(&self, path: &str) -> Result<(), ToolError> {
+        if path.is_empty() || path.len() > MAX_PATH_LEN {
+            return Err(invalid("caminho vazio ou longo demais"));
+        }
+        if path.contains('\0') {
+            return Err(invalid("caminho com byte nulo"));
+        }
+        if cfg!(windows) && windows_path_forbidden(path) {
+            return Err(denied("caminho de Windows não permitido"));
+        }
+        Ok(())
+    }
+
+    fn resolve(&self, path: &str, access: Access) -> Result<PathBuf, ToolError> {
+        self.check_path_text(path)?;
+        let perms = self.perms.read().unwrap_or_else(|p| p.into_inner());
+        perms.resolve(Path::new(path), access).map_err(map_permission)
+    }
+
+    /// Segunda checagem depois de abrir ou criar (TOCTOU): o caminho real não pode ter mudado.
+    fn recheck(&self, path: &str, expected: &Path, access: Access) -> Result<(), ToolError> {
+        let again = self.resolve(path, access)?;
+        if again == expected {
+            Ok(())
+        } else {
+            Err(denied("o caminho mudou durante a operação"))
+        }
+    }
+
+    // ---------- arquivos ----------
+
+    fn file_read(&self, p: FileReadParams, target: &mut Option<String>) -> ToolResult {
+        *target = Some(p.path.clone());
+        let limits = self.limits();
+        let max = p.max_bytes.unwrap_or(limits.max_file_bytes as u64);
+        if max == 0 || max > limits.max_file_bytes as u64 {
+            return Err(invalid("max_bytes fora do limite"));
+        }
+        let real = self.resolve(&p.path, Access::Read)?;
+        let meta = fs::symlink_metadata(&real).map_err(|e| map_io(&e))?;
+        if meta.is_dir() {
+            return Err(ToolError::new(ErrorCode::NotAFile, "o caminho é uma pasta"));
+        }
+        if !meta.is_file() {
+            return Err(denied("só arquivos regulares podem ser lidos"));
+        }
+        let file = fs::File::open(&real).map_err(|e| map_io(&e))?;
+        self.recheck(&p.path, &real, Access::Read)?;
+        let opened = file.metadata().map_err(|e| map_io(&e))?;
+        if !opened.is_file() {
+            return Err(denied("só arquivos regulares podem ser lidos"));
+        }
+        let size = opened.len();
+        let mut buffer: Vec<u8> = Vec::new();
+        file.take(max).read_to_end(&mut buffer).map_err(|e| map_io(&e))?;
+        let truncated = size > buffer.len() as u64;
+
+        let content = match p.encoding {
+            Encoding::Base64 => BASE64.encode(&buffer),
+            Encoding::Utf8 => match String::from_utf8(buffer) {
+                Ok(text) => text,
+                Err(error) => {
+                    let valid = error.utf8_error().valid_up_to();
+                    let cut_in_the_middle = error.utf8_error().error_len().is_none();
+                    if truncated && cut_in_the_middle {
+                        // O corte caiu no meio de um caractere: descarta só a ponta.
+                        let mut bytes = error.into_bytes();
+                        bytes.truncate(valid);
+                        String::from_utf8(bytes)
+                            .map_err(|_| ToolError::new(ErrorCode::Internal, "falha ao decodificar"))?
+                    } else {
+                        return Err(invalid("o arquivo não é UTF-8; use encoding base64"));
+                    }
+                }
+            },
+        };
+
+        let mut result = json!({
+            "path": p.path,
+            "encoding": if p.encoding == Encoding::Base64 { "base64" } else { "utf8" },
+            "content": content,
+            "size": size,
+            "truncated": truncated,
+        });
+        if let Ok(modified) = opened.modified() {
+            if let Ok(since) = modified.duration_since(UNIX_EPOCH) {
+                result["modified_at"] = Value::String(rfc3339_utc(since.as_secs()));
+            }
+        }
+        Ok(result)
+    }
+
+    fn file_write(&self, req: &IncomingRequest, p: FileWriteParams, target: &mut Option<String>) -> ToolResult {
+        let FileWriteParams { path, content, encoding, mode } = p;
+        *target = Some(path.clone());
+        let limits = self.limits();
+        let bytes = match encoding {
+            Encoding::Utf8 => content.into_bytes(),
+            Encoding::Base64 => BASE64
+                .decode(content.as_bytes())
+                .map_err(|_| invalid("conteúdo base64 inválido"))?,
+        };
+        if bytes.len() > limits.max_file_bytes {
+            return Err(ToolError::new(ErrorCode::TooLarge, "conteúdo acima do limite de 1 MiB"));
+        }
+        let real = self.resolve(&path, Access::Write)?;
+        let existing = match fs::symlink_metadata(&real) {
+            Ok(meta) => Some(meta),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+            Err(e) => return Err(map_io(&e)),
+        };
+        if let Some(meta) = &existing {
+            if meta.is_dir() {
+                return Err(ToolError::new(ErrorCode::NotAFile, "o caminho é uma pasta"));
+            }
+            if !meta.is_file() {
+                return Err(denied("só arquivos regulares podem ser gravados"));
+            }
+        }
+        let created = existing.is_none();
+        match mode {
+            WriteMode::Create => {
+                if existing.is_some() {
+                    return Err(ToolError::new(ErrorCode::AlreadyExists, "o arquivo já existe"));
+                }
+                self.write_new(&path, &real, &bytes)?;
+            }
+            WriteMode::Overwrite => {
+                if existing.is_some() {
+                    self.confirm(ConfirmAction::OverwriteFile, &path, req)?;
+                }
+                self.write_atomic(&path, &real, &bytes)?;
+            }
+            WriteMode::Append => {
+                if existing.is_some() {
+                    self.confirm(ConfirmAction::AppendFile, &path, req)?;
+                    self.append_to(&path, &real, &bytes)?;
+                } else {
+                    self.write_new(&path, &real, &bytes)?;
+                }
+            }
+        }
+        Ok(json!({ "path": path, "bytes_written": bytes.len(), "created": created }))
+    }
+
+    /// Cria arquivo novo de forma exclusiva (falha se alguém criou antes).
+    fn write_new(&self, path: &str, real: &Path, bytes: &[u8]) -> Result<(), ToolError> {
+        self.ensure_active()?;
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(real)
+            .map_err(|e| map_io(&e))?;
+        let outcome = self
+            .recheck(path, real, Access::Write)
+            .and_then(|_| file.write_all(bytes).map_err(|e| map_io(&e)))
+            .and_then(|_| file.sync_all().map_err(|e| map_io(&e)));
+        drop(file);
+        if outcome.is_err() {
+            let _ = fs::remove_file(real);
+        }
+        outcome
+    }
+
+    /// Grava em arquivo temporário na mesma pasta e renomeia por cima do alvo.
+    fn write_atomic(&self, path: &str, real: &Path, bytes: &[u8]) -> Result<(), ToolError> {
+        self.ensure_active()?;
+        let parent = real
+            .parent()
+            .ok_or_else(|| ToolError::new(ErrorCode::Internal, "caminho sem pasta-mãe"))?;
+        let name = real
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .ok_or_else(|| ToolError::new(ErrorCode::Internal, "caminho sem nome"))?;
+        let tmp = parent.join(format!(
+            ".{name}.cortex-{}-{}.tmp",
+            std::process::id(),
+            TMP_COUNTER.fetch_add(1, Ordering::Relaxed)
+        ));
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp)
+            .map_err(|e| map_io(&e))?;
+        let outcome = file
+            .write_all(bytes)
+            .map_err(|e| map_io(&e))
+            .and_then(|_| file.sync_all().map_err(|e| map_io(&e)))
+            .and_then(|_| self.recheck(path, real, Access::Write))
+            .and_then(|_| self.ensure_active());
+        drop(file);
+        if let Err(error) = outcome {
+            let _ = fs::remove_file(&tmp);
+            return Err(error);
+        }
+        if let Err(error) = fs::rename(&tmp, real) {
+            let _ = fs::remove_file(&tmp);
+            return Err(map_io(&error));
+        }
+        Ok(())
+    }
+
+    fn append_to(&self, path: &str, real: &Path, bytes: &[u8]) -> Result<(), ToolError> {
+        self.ensure_active()?;
+        let mut file = fs::OpenOptions::new()
+            .append(true)
+            .open(real)
+            .map_err(|e| map_io(&e))?;
+        self.recheck(path, real, Access::Write)?;
+        if !file.metadata().map_err(|e| map_io(&e))?.is_file() {
+            return Err(denied("só arquivos regulares podem ser gravados"));
+        }
+        file.write_all(bytes).map_err(|e| map_io(&e))?;
+        file.sync_all().map_err(|e| map_io(&e))
+    }
+
+    fn file_list(&self, p: FileListParams, target: &mut Option<String>) -> ToolResult {
+        *target = Some(p.path.clone());
+        let limits = self.limits();
+        let max = p.max_entries.unwrap_or(limits.max_list_entries as u64);
+        if max == 0 {
+            return Err(invalid("max_entries precisa ser maior que zero"));
+        }
+        let max = max.min(limits.max_list_entries as u64) as usize;
+        let real = self.resolve(&p.path, Access::Read)?;
+        let meta = fs::symlink_metadata(&real).map_err(|e| map_io(&e))?;
+        if !meta.is_dir() {
+            return Err(ToolError::new(ErrorCode::NotADirectory, "o caminho não é uma pasta"));
+        }
+        let mut rows: Vec<(String, &'static str, Option<u64>, Option<String>)> = Vec::new();
+        let mut truncated = false;
+        for entry in fs::read_dir(&real).map_err(|e| map_io(&e))? {
+            let Ok(entry) = entry else { continue };
+            if rows.len() >= max {
+                truncated = true;
+                break;
+            }
+            let Ok(kind) = entry.file_type() else { continue };
+            let label = if kind.is_symlink() {
+                "symlink"
+            } else if kind.is_dir() {
+                "dir"
+            } else if kind.is_file() {
+                "file"
+            } else {
+                "other"
+            };
+            let metadata = entry.metadata().ok();
+            let size = if label == "file" { metadata.as_ref().map(|m| m.len()) } else { None };
+            let modified = metadata
+                .as_ref()
+                .and_then(|m| m.modified().ok())
+                .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                .map(|d| rfc3339_utc(d.as_secs()));
+            rows.push((
+                truncate_chars(&entry.file_name().to_string_lossy(), 255),
+                label,
+                size,
+                modified,
+            ));
+        }
+        rows.sort_by(|a, b| a.0.cmp(&b.0));
+        let entries: Vec<Value> = rows
+            .into_iter()
+            .map(|(name, kind, size, modified)| {
+                let mut item = json!({ "name": name, "type": kind });
+                if let Some(size) = size {
+                    item["size"] = json!(size);
+                }
+                if let Some(modified) = modified {
+                    item["modified_at"] = Value::String(modified);
+                }
+                item
+            })
+            .collect();
+        Ok(json!({ "path": p.path, "entries": entries, "truncated": truncated }))
+    }
+
+    // ---------- apps ----------
+
+    fn map_app_error(&self, error: AppError) -> ToolError {
+        match error {
+            AppError::NotFound => ToolError::new(ErrorCode::NotFound, "app não encontrado"),
+            AppError::Unsupported => {
+                ToolError::new(ErrorCode::UnsupportedTool, "ação sem suporte neste sistema")
+            }
+            AppError::Failed(detail) => {
+                // O detalhe fica só no log local; ao servidor vai texto genérico.
+                self.note(Level::Warn, &format!("falha de sistema: {detail}"));
+                ToolError::new(ErrorCode::Internal, "falha ao executar a ação no sistema")
+            }
+        }
+    }
+
+    fn is_allowed_app(&self, name: &str) -> bool {
+        self.allowed_apps
+            .read()
+            .unwrap_or_else(|p| p.into_inner())
+            .is_allowed(name)
+    }
+
+    fn is_running(&self, name: &str) -> bool {
+        let key = normalize_app_name(name);
+        self.controller
+            .list_running()
+            .map(|list| list.iter().any(|r| normalize_app_name(&r.name) == key))
+            .unwrap_or(false)
+    }
+
+    fn wait_until(&self, total: Duration, mut condition: impl FnMut() -> bool) -> bool {
+        let start = Instant::now();
+        loop {
+            if condition() {
+                return true;
+            }
+            if start.elapsed() >= total {
+                return false;
+            }
+            thread::sleep(Duration::from_millis(100).min(total));
+        }
+    }
+
+    fn app_list(&self, p: AppListParams) -> ToolResult {
+        let installed = if p.scope == ListScope::Running {
+            Vec::new()
+        } else {
+            self.controller.list_installed().map_err(|e| self.map_app_error(e))?
+        };
+        let running = if p.scope == ListScope::Installed {
+            Vec::new()
+        } else {
+            self.controller.list_running().map_err(|e| self.map_app_error(e))?
+        };
+        let allowed = self.allowed_apps.read().unwrap_or_else(|p| p.into_inner());
+        let installed_json: Vec<Value> = installed
+            .iter()
+            .take(MAX_APPS_LISTED)
+            .map(|name| json!({ "name": truncate_chars(name, 256), "allowed": allowed.is_allowed(name) }))
+            .collect();
+        let running_json: Vec<Value> = running
+            .iter()
+            .take(MAX_APPS_LISTED)
+            .map(|app| {
+                let mut item = json!({ "name": truncate_chars(&app.name, 256), "allowed": allowed.is_allowed(&app.name) });
+                if let Some(pid) = app.pid {
+                    item["pid"] = json!(pid);
+                }
+                item
+            })
+            .collect();
+        Ok(json!({ "installed": installed_json, "running": running_json }))
+    }
+
+    fn app_open(&self, req: &IncomingRequest, p: AppOpenParams, target: &mut Option<String>) -> ToolResult {
+        match p.kind {
+            OpenKind::Name => {
+                if !valid_app_name(&p.target) {
+                    return Err(invalid("nome de app inválido"));
+                }
+                *target = Some(truncate_chars(&p.target, 256));
+                if !self.is_allowed_app(&p.target) {
+                    return Err(denied("app não liberado pelo usuário"));
+                }
+                self.ensure_active()?;
+                self.controller.open_app(&p.target).map_err(|e| self.map_app_error(e))?;
+                let name = p.target.clone();
+                let verified = self.wait_until(self.options.open_wait, || self.is_running(&name));
+                Ok(json!({ "opened": true, "verified": verified, "name": truncate_chars(&p.target, 256) }))
+            }
+            OpenKind::Url => {
+                if p.target.len() > 2048 {
+                    return Err(invalid("URL longa demais"));
+                }
+                let url = Url::parse(&p.target).map_err(|_| invalid("URL inválida"))?;
+                let scheme_ok = matches!(url.scheme(), "http" | "https");
+                if !scheme_ok || url.host_str().is_none() || !url.username().is_empty() || url.password().is_some() {
+                    return Err(invalid("só http e https, sem usuário e senha na URL"));
+                }
+                *target = Some(format!("{}://{}", url.scheme(), url.host_str().unwrap_or("")));
+                self.confirm(ConfirmAction::OpenUrl, url.as_str(), req)?;
+                self.ensure_active()?;
+                self.controller.open_url(url.as_str()).map_err(|e| self.map_app_error(e))?;
+                // Sem como saber se o navegador abriu a página.
+                Ok(json!({ "opened": true, "verified": false }))
+            }
+            OpenKind::Path => {
+                *target = Some(p.target.clone());
+                let real = self.resolve(&p.target, Access::Read)?;
+                if dangerous_extension(&real) {
+                    return Err(denied("tipo de arquivo que executa código não pode ser aberto"));
+                }
+                let meta = fs::symlink_metadata(&real).map_err(|e| map_io(&e))?;
+                if !meta.is_file() && !meta.is_dir() {
+                    return Err(denied("só arquivos e pastas podem ser abertos"));
+                }
+                self.confirm(ConfirmAction::OpenPath, &p.target, req)?;
+                self.recheck(&p.target, &real, Access::Read)?;
+                self.ensure_active()?;
+                self.controller.open_path(&real).map_err(|e| self.map_app_error(e))?;
+                Ok(json!({ "opened": true, "verified": false }))
+            }
+        }
+    }
+
+    fn app_close(&self, p: AppCloseParams, target: &mut Option<String>) -> ToolResult {
+        if !valid_app_name(&p.name) {
+            return Err(invalid("nome de app inválido"));
+        }
+        *target = Some(truncate_chars(&p.name, 256));
+        if !self.is_allowed_app(&p.name) {
+            return Err(denied("app não liberado pelo usuário"));
+        }
+        let running = self.controller.list_running().map_err(|e| self.map_app_error(e))?;
+        let key = normalize_app_name(&p.name);
+        if !running.iter().any(|r| normalize_app_name(&r.name) == key) {
+            return Err(ToolError::new(ErrorCode::NotFound, "o app não está em execução"));
+        }
+        self.ensure_active()?;
+        self.controller.close_app(&p.name, false).map_err(|e| self.map_app_error(e))?;
+        let name = p.name.clone();
+        if self.wait_until(self.options.close_wait, || !self.is_running(&name)) {
+            return Ok(json!({ "closed": true, "forced": false, "name": truncate_chars(&p.name, 256) }));
+        }
+        if !p.force {
+            return Ok(json!({ "closed": false, "forced": false, "name": truncate_chars(&p.name, 256) }));
+        }
+        // Só força depois de o fim normal ter falhado.
+        self.ensure_active()?;
+        self.controller.close_app(&p.name, true).map_err(|e| self.map_app_error(e))?;
+        let closed = self.wait_until(self.options.close_wait, || !self.is_running(&name));
+        Ok(json!({ "closed": closed, "forced": true, "name": truncate_chars(&p.name, 256) }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::apps::FakeApps;
+    use std::sync::Mutex;
+    use tempfile::TempDir;
+
+    struct TestConfirmer {
+        answer: bool,
+        seen: Mutex<Vec<ConfirmRequest>>,
+    }
+
+    impl Confirmer for TestConfirmer {
+        fn confirm(&self, request: &ConfirmRequest) -> bool {
+            self.seen.lock().unwrap().push(request.clone());
+            self.answer
+        }
+    }
+
+    struct Fixture {
+        dispatcher: Dispatcher,
+        root: PathBuf,
+        apps: Arc<FakeApps>,
+        confirmer: Arc<TestConfirmer>,
+        pause: PauseState,
+        log: Arc<LocalLog>,
+        _dir: TempDir,
+        _log_dir: TempDir,
+    }
+
+    fn fixture_with(answer: bool) -> Fixture {
+        let dir = TempDir::new().unwrap();
+        let log_dir = TempDir::new().unwrap();
+        let mut perms = FolderPermissions::new();
+        let root = perms.add_folder(dir.path()).unwrap();
+        let apps = Arc::new(FakeApps::new(&["Notes", "Safari", "Terminal"], &["Safari"]));
+        let confirmer = Arc::new(TestConfirmer { answer, seen: Mutex::new(Vec::new()) });
+        let pause = PauseState::new(false);
+        let log = Arc::new(LocalLog::new(log_dir.path().join("app.log"), 1_000_000, 2));
+        let mut allowed = AllowedApps::new();
+        allowed.add("Notes");
+        allowed.add("Safari");
+        let controller: Arc<dyn AppController> = apps.clone();
+        let confirm_dyn: Arc<dyn Confirmer> = confirmer.clone();
+        let dispatcher = Dispatcher::new(
+            Arc::new(RwLock::new(perms)),
+            Arc::new(RwLock::new(allowed)),
+            controller,
+            confirm_dyn,
+            pause.clone(),
+            log.clone(),
+            DispatcherOptions::instant(),
+        );
+        Fixture { dispatcher, root, apps, confirmer, pause, log, _dir: dir, _log_dir: log_dir }
+    }
+
+    fn fixture() -> Fixture {
+        fixture_with(true)
+    }
+
+    fn request(tool: &str, params: Value) -> IncomingRequest {
+        IncomingRequest {
+            id: "req-test-0001".into(),
+            tool_name: tool.into(),
+            params,
+            timeout_ms: 30_000,
+            requester: Some("Cortex".into()),
+        }
+    }
+
+    fn call(f: &Fixture, tool: &str, params: Value) -> ToolResult {
+        f.dispatcher.handle(&request(tool, params)).outcome
+    }
+
+    fn code(result: ToolResult) -> ErrorCode {
+        result.expect_err("esperava erro").code
+    }
+
+    fn path_in(f: &Fixture, name: &str) -> String {
+        f.root.join(name).to_string_lossy().into_owned()
+    }
+
+    // ----- pausa e ferramenta desconhecida -----
+
+    #[test]
+    fn paused_answers_paused_for_every_tool() {
+        let f = fixture();
+        f.pause.set_paused(true);
+        for tool in ["app_list", "app_open", "app_close", "file_read", "file_write", "file_list", "local_run"] {
+            assert_eq!(code(call(&f, tool, json!({}))), ErrorCode::Paused, "{tool}");
+        }
+    }
+
+    #[test]
+    fn paused_write_creates_nothing() {
+        let f = fixture();
+        f.pause.set_paused(true);
+        let path = path_in(&f, "novo.txt");
+        let _ = call(&f, "file_write", json!({ "path": path, "content": "x" }));
+        assert!(!f.root.join("novo.txt").exists());
+    }
+
+    #[test]
+    fn unknown_tool_is_unsupported() {
+        let f = fixture();
+        assert_eq!(code(call(&f, "local_run", json!({}))), ErrorCode::UnsupportedTool);
+    }
+
+    #[test]
+    fn unknown_param_is_invalid() {
+        let f = fixture();
+        assert_eq!(
+            code(call(&f, "file_read", json!({ "path": path_in(&f, "a"), "extra": 1 }))),
+            ErrorCode::InvalidParams
+        );
+    }
+
+    // ----- file_read -----
+
+    #[test]
+    fn reads_utf8_file() {
+        let f = fixture();
+        fs::write(f.root.join("a.txt"), "olá mundo").unwrap();
+        let v = call(&f, "file_read", json!({ "path": path_in(&f, "a.txt") })).unwrap();
+        assert_eq!(v["content"], "olá mundo");
+        assert_eq!(v["encoding"], "utf8");
+        assert_eq!(v["truncated"], false);
+        assert_eq!(v["size"], "olá mundo".len());
+        assert!(v["modified_at"].as_str().unwrap().ends_with('Z'));
+    }
+
+    #[test]
+    fn reads_base64_and_truncates() {
+        let f = fixture();
+        fs::write(f.root.join("b.bin"), [0u8, 1, 2, 3, 4, 5]).unwrap();
+        let v = call(&f, "file_read", json!({ "path": path_in(&f, "b.bin"), "encoding": "base64", "max_bytes": 4 })).unwrap();
+        assert_eq!(v["content"], BASE64.encode([0u8, 1, 2, 3]));
+        assert_eq!(v["truncated"], true);
+        assert_eq!(v["size"], 6);
+    }
+
+    #[test]
+    fn utf8_cut_in_the_middle_drops_only_the_tail() {
+        let f = fixture();
+        fs::write(f.root.join("u.txt"), "aé").unwrap(); // 'é' ocupa 2 bytes
+        let v = call(&f, "file_read", json!({ "path": path_in(&f, "u.txt"), "max_bytes": 2 })).unwrap();
+        assert_eq!(v["content"], "a");
+        assert_eq!(v["truncated"], true);
+    }
+
+    #[test]
+    fn invalid_utf8_asks_for_base64() {
+        let f = fixture();
+        fs::write(f.root.join("x.bin"), [0xffu8, 0xfe, 0xfd]).unwrap();
+        assert_eq!(code(call(&f, "file_read", json!({ "path": path_in(&f, "x.bin") }))), ErrorCode::InvalidParams);
+    }
+
+    #[test]
+    fn read_limit_is_enforced() {
+        let f = fixture();
+        fs::write(f.root.join("a.txt"), "x").unwrap();
+        let too_big = (MAX_FILE_FOR_TEST + 1) as u64;
+        assert_eq!(code(call(&f, "file_read", json!({ "path": path_in(&f, "a.txt"), "max_bytes": too_big }))), ErrorCode::InvalidParams);
+        assert_eq!(code(call(&f, "file_read", json!({ "path": path_in(&f, "a.txt"), "max_bytes": 0 }))), ErrorCode::InvalidParams);
+    }
+
+    const MAX_FILE_FOR_TEST: usize = 1024 * 1024;
+
+    #[test]
+    fn negotiated_limit_is_smaller_than_default() {
+        let f = fixture();
+        let mut limits = Limits::local();
+        limits.max_file_bytes = 10;
+        f.dispatcher.set_limits(limits);
+        fs::write(f.root.join("a.txt"), "0123456789ABC").unwrap();
+        let v = call(&f, "file_read", json!({ "path": path_in(&f, "a.txt") })).unwrap();
+        assert_eq!(v["content"], "0123456789");
+        assert_eq!(v["truncated"], true);
+        assert_eq!(code(call(&f, "file_write", json!({ "path": path_in(&f, "w.txt"), "content": "12345678901" }))), ErrorCode::TooLarge);
+    }
+
+    #[test]
+    fn permission_is_checked_before_existence() {
+        let f = fixture();
+        // Fora das pastas liberadas: sempre permission_denied, exista ou não.
+        let outside = TempDir::new().unwrap();
+        fs::write(outside.path().join("real.txt"), "x").unwrap();
+        let real = outside.path().join("real.txt").to_string_lossy().into_owned();
+        let ghost = outside.path().join("fantasma.txt").to_string_lossy().into_owned();
+        assert_eq!(code(call(&f, "file_read", json!({ "path": real }))), ErrorCode::PermissionDenied);
+        assert_eq!(code(call(&f, "file_read", json!({ "path": ghost }))), ErrorCode::PermissionDenied);
+        // Dentro, mas inexistente: not_found.
+        assert_eq!(code(call(&f, "file_read", json!({ "path": path_in(&f, "nao-existe.txt") }))), ErrorCode::NotFound);
+    }
+
+    #[test]
+    fn rejects_relative_parent_nul_and_sensitive() {
+        let f = fixture();
+        assert_eq!(code(call(&f, "file_read", json!({ "path": "a.txt" }))), ErrorCode::InvalidParams);
+        let parent = format!("{}/../etc/passwd", f.root.display());
+        assert_eq!(code(call(&f, "file_read", json!({ "path": parent }))), ErrorCode::PermissionDenied);
+        assert_eq!(code(call(&f, "file_read", json!({ "path": "/tmp/a\u{0}b" }))), ErrorCode::InvalidParams);
+        fs::write(f.root.join(".env"), "TOKEN=1").unwrap();
+        assert_eq!(code(call(&f, "file_read", json!({ "path": path_in(&f, ".env") }))), ErrorCode::PermissionDenied);
+    }
+
+    #[test]
+    fn reading_a_directory_is_not_a_file() {
+        let f = fixture();
+        fs::create_dir(f.root.join("sub")).unwrap();
+        assert_eq!(code(call(&f, "file_read", json!({ "path": path_in(&f, "sub") }))), ErrorCode::NotAFile);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlink_escaping_the_folder_is_denied() {
+        let f = fixture();
+        let outside = TempDir::new().unwrap();
+        fs::write(outside.path().join("segredo.txt"), "x").unwrap();
+        std::os::unix::fs::symlink(outside.path().join("segredo.txt"), f.root.join("link")).unwrap();
+        assert_eq!(code(call(&f, "file_read", json!({ "path": path_in(&f, "link") }))), ErrorCode::PermissionDenied);
+        assert_eq!(code(call(&f, "file_write", json!({ "path": path_in(&f, "link"), "content": "y", "mode": "overwrite" }))), ErrorCode::PermissionDenied);
+        assert_eq!(fs::read_to_string(outside.path().join("segredo.txt")).unwrap(), "x");
+    }
+
+    // ----- file_write -----
+
+    #[test]
+    fn creates_file_and_refuses_second_create() {
+        let f = fixture();
+        let path = path_in(&f, "novo.txt");
+        let v = call(&f, "file_write", json!({ "path": path, "content": "oi" })).unwrap();
+        assert_eq!(v["bytes_written"], 2);
+        assert_eq!(v["created"], true);
+        assert_eq!(fs::read_to_string(f.root.join("novo.txt")).unwrap(), "oi");
+        assert_eq!(code(call(&f, "file_write", json!({ "path": path, "content": "de novo" }))), ErrorCode::AlreadyExists);
+        assert_eq!(fs::read_to_string(f.root.join("novo.txt")).unwrap(), "oi");
+        assert!(f.confirmer.seen.lock().unwrap().is_empty(), "criar arquivo novo não pede confirmação");
+    }
+
+    #[test]
+    fn overwrite_asks_confirmation_and_is_atomic() {
+        let f = fixture();
+        fs::write(f.root.join("a.txt"), "velho").unwrap();
+        let v = call(&f, "file_write", json!({ "path": path_in(&f, "a.txt"), "content": "novo", "mode": "overwrite" })).unwrap();
+        assert_eq!(v["created"], false);
+        assert_eq!(fs::read_to_string(f.root.join("a.txt")).unwrap(), "novo");
+        let seen = f.confirmer.seen.lock().unwrap();
+        assert_eq!(seen.len(), 1);
+        assert_eq!(seen[0].action, ConfirmAction::OverwriteFile);
+        assert_eq!(seen[0].requester.as_deref(), Some("Cortex"));
+        // Nenhum temporário sobrou.
+        let leftovers: Vec<_> = fs::read_dir(&f.root).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().ends_with(".tmp")).collect();
+        assert!(leftovers.is_empty());
+    }
+
+    #[test]
+    fn declined_overwrite_keeps_file() {
+        let f = fixture_with(false);
+        fs::write(f.root.join("a.txt"), "velho").unwrap();
+        assert_eq!(code(call(&f, "file_write", json!({ "path": path_in(&f, "a.txt"), "content": "novo", "mode": "overwrite" }))), ErrorCode::UserDeclined);
+        assert_eq!(fs::read_to_string(f.root.join("a.txt")).unwrap(), "velho");
+    }
+
+    #[test]
+    fn append_asks_confirmation_only_for_existing() {
+        let f = fixture();
+        let path = path_in(&f, "log.txt");
+        let v = call(&f, "file_write", json!({ "path": path, "content": "a", "mode": "append" })).unwrap();
+        assert_eq!(v["created"], true);
+        assert!(f.confirmer.seen.lock().unwrap().is_empty());
+        call(&f, "file_write", json!({ "path": path, "content": "b", "mode": "append" })).unwrap();
+        assert_eq!(fs::read_to_string(f.root.join("log.txt")).unwrap(), "ab");
+        assert_eq!(f.confirmer.seen.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn write_validates_size_encoding_and_location() {
+        let f = fixture();
+        let big = "a".repeat(MAX_FILE_FOR_TEST + 1);
+        assert_eq!(code(call(&f, "file_write", json!({ "path": path_in(&f, "g.txt"), "content": big }))), ErrorCode::TooLarge);
+        assert_eq!(code(call(&f, "file_write", json!({ "path": path_in(&f, "g.txt"), "content": "!!!", "encoding": "base64" }))), ErrorCode::InvalidParams);
+        let v = call(&f, "file_write", json!({ "path": path_in(&f, "b.bin"), "content": BASE64.encode([1u8, 2, 3]), "encoding": "base64" })).unwrap();
+        assert_eq!(v["bytes_written"], 3);
+        assert_eq!(fs::read(f.root.join("b.bin")).unwrap(), vec![1u8, 2, 3]);
+        let outside = TempDir::new().unwrap();
+        let target = outside.path().join("x.txt").to_string_lossy().into_owned();
+        assert_eq!(code(call(&f, "file_write", json!({ "path": target, "content": "x" }))), ErrorCode::PermissionDenied);
+        assert!(!outside.path().join("x.txt").exists());
+    }
+
+    #[test]
+    fn write_needs_existing_parent_and_refuses_directory() {
+        let f = fixture();
+        assert_eq!(code(call(&f, "file_write", json!({ "path": path_in(&f, "falta/x.txt"), "content": "x" }))), ErrorCode::NotFound);
+        fs::create_dir(f.root.join("pasta")).unwrap();
+        assert_eq!(code(call(&f, "file_write", json!({ "path": path_in(&f, "pasta"), "content": "x", "mode": "overwrite" }))), ErrorCode::NotAFile);
+    }
+
+    // ----- file_list -----
+
+    #[test]
+    fn lists_entries_sorted_with_types() {
+        let f = fixture();
+        fs::write(f.root.join("b.txt"), "12345").unwrap();
+        fs::write(f.root.join("a.txt"), "1").unwrap();
+        fs::create_dir(f.root.join("c")).unwrap();
+        let v = call(&f, "file_list", json!({ "path": f.root.to_string_lossy() })).unwrap();
+        let entries = v["entries"].as_array().unwrap();
+        let names: Vec<&str> = entries.iter().map(|e| e["name"].as_str().unwrap()).collect();
+        assert_eq!(names, vec!["a.txt", "b.txt", "c"]);
+        assert_eq!(entries[1]["size"], 5);
+        assert_eq!(entries[2]["type"], "dir");
+        assert_eq!(v["truncated"], false);
+    }
+
+    #[test]
+    fn list_truncates_and_validates() {
+        let f = fixture();
+        for i in 0..5 {
+            fs::write(f.root.join(format!("f{i}.txt")), "x").unwrap();
+        }
+        let v = call(&f, "file_list", json!({ "path": f.root.to_string_lossy(), "max_entries": 2 })).unwrap();
+        assert_eq!(v["entries"].as_array().unwrap().len(), 2);
+        assert_eq!(v["truncated"], true);
+        assert_eq!(code(call(&f, "file_list", json!({ "path": f.root.to_string_lossy(), "max_entries": 0 }))), ErrorCode::InvalidParams);
+        assert_eq!(code(call(&f, "file_list", json!({ "path": path_in(&f, "f0.txt") }))), ErrorCode::NotADirectory);
+        let outside = TempDir::new().unwrap();
+        assert_eq!(code(call(&f, "file_list", json!({ "path": outside.path().to_string_lossy() }))), ErrorCode::PermissionDenied);
+    }
+
+    // ----- apps -----
+
+    #[test]
+    fn app_list_marks_allowed() {
+        let f = fixture();
+        let v = call(&f, "app_list", json!({})).unwrap();
+        let installed = v["installed"].as_array().unwrap();
+        let terminal = installed.iter().find(|a| a["name"] == "Terminal").unwrap();
+        let notes = installed.iter().find(|a| a["name"] == "Notes").unwrap();
+        assert_eq!(terminal["allowed"], false);
+        assert_eq!(notes["allowed"], true);
+        assert_eq!(v["running"][0]["name"], "Safari");
+        assert_eq!(v["running"][0]["allowed"], true);
+        let only_running = call(&f, "app_list", json!({ "scope": "running" })).unwrap();
+        assert!(only_running["installed"].as_array().unwrap().is_empty());
+    }
+
+    #[test]
+    fn open_allowed_app_is_verified() {
+        let f = fixture();
+        let v = call(&f, "app_open", json!({ "target": "Notes" })).unwrap();
+        assert_eq!(v["opened"], true);
+        assert_eq!(v["verified"], true);
+    }
+
+    #[test]
+    fn open_unverified_when_app_never_shows_up() {
+        let f = fixture();
+        f.apps.set_open_verifies(false);
+        let v = call(&f, "app_open", json!({ "target": "Notes" })).unwrap();
+        assert_eq!(v["opened"], true);
+        assert_eq!(v["verified"], false);
+    }
+
+    #[test]
+    fn open_not_allowed_app_is_denied_without_touching_system() {
+        let f = fixture();
+        assert_eq!(code(call(&f, "app_open", json!({ "target": "Terminal" }))), ErrorCode::PermissionDenied);
+        assert!(f.apps.calls().is_empty());
+        assert_eq!(code(call(&f, "app_open", json!({ "target": "-rf" }))), ErrorCode::InvalidParams);
+    }
+
+    #[test]
+    fn open_url_rules_and_confirmation() {
+        let f = fixture();
+        assert_eq!(code(call(&f, "app_open", json!({ "target": "file:///etc/passwd", "kind": "url" }))), ErrorCode::InvalidParams);
+        assert_eq!(code(call(&f, "app_open", json!({ "target": "javascript:alert(1)", "kind": "url" }))), ErrorCode::InvalidParams);
+        assert_eq!(code(call(&f, "app_open", json!({ "target": "https://user:senha@exemplo.com", "kind": "url" }))), ErrorCode::InvalidParams);
+        assert!(f.apps.calls().is_empty());
+        let v = call(&f, "app_open", json!({ "target": "https://exemplo.com/a?b=1", "kind": "url" })).unwrap();
+        assert_eq!(v["verified"], false);
+        assert_eq!(f.apps.calls(), vec!["url:https://exemplo.com/a?b=1".to_string()]);
+        assert_eq!(f.confirmer.seen.lock().unwrap()[0].action, ConfirmAction::OpenUrl);
+    }
+
+    #[test]
+    fn declined_url_is_not_opened() {
+        let f = fixture_with(false);
+        assert_eq!(code(call(&f, "app_open", json!({ "target": "https://exemplo.com", "kind": "url" }))), ErrorCode::UserDeclined);
+        assert!(f.apps.calls().is_empty());
+    }
+
+    #[test]
+    fn open_path_respects_folders_and_blocks_executables() {
+        let f = fixture();
+        fs::write(f.root.join("doc.pdf"), "x").unwrap();
+        fs::write(f.root.join("run.sh"), "x").unwrap();
+        fs::write(f.root.join("setup.EXE"), "x").unwrap();
+        let v = call(&f, "app_open", json!({ "target": path_in(&f, "doc.pdf"), "kind": "path" })).unwrap();
+        assert_eq!(v["opened"], true);
+        assert_eq!(code(call(&f, "app_open", json!({ "target": path_in(&f, "run.sh"), "kind": "path" }))), ErrorCode::PermissionDenied);
+        assert_eq!(code(call(&f, "app_open", json!({ "target": path_in(&f, "setup.EXE"), "kind": "path" }))), ErrorCode::PermissionDenied);
+        assert_eq!(code(call(&f, "app_open", json!({ "target": "/etc/hosts", "kind": "path" }))), ErrorCode::PermissionDenied);
+        assert_eq!(f.apps.calls().len(), 1);
+    }
+
+    #[test]
+    fn close_gracefully() {
+        let f = fixture();
+        let v = call(&f, "app_close", json!({ "name": "Safari" })).unwrap();
+        assert_eq!(v["closed"], true);
+        assert_eq!(v["forced"], false);
+        assert_eq!(f.apps.calls(), vec!["close:Safari:soft".to_string()]);
+    }
+
+    #[test]
+    fn close_forces_only_after_graceful_failed_and_when_asked() {
+        let f = fixture();
+        f.apps.set_graceful_works(false);
+        let soft = call(&f, "app_close", json!({ "name": "Safari" })).unwrap();
+        assert_eq!(soft["closed"], false);
+        assert_eq!(soft["forced"], false);
+        let forced = call(&f, "app_close", json!({ "name": "Safari", "force": true })).unwrap();
+        assert_eq!(forced["closed"], true);
+        assert_eq!(forced["forced"], true);
+        let calls = f.apps.calls();
+        assert_eq!(calls, vec!["close:Safari:soft", "close:Safari:soft", "close:Safari:force"]);
+    }
+
+    #[test]
+    fn close_denied_or_not_running() {
+        let f = fixture();
+        assert_eq!(code(call(&f, "app_close", json!({ "name": "Terminal" }))), ErrorCode::PermissionDenied);
+        assert_eq!(code(call(&f, "app_close", json!({ "name": "Notes" }))), ErrorCode::NotFound);
+        assert!(f.apps.calls().is_empty());
+    }
+
+    // ----- log e regras puras -----
+
+    #[test]
+    fn log_records_actions_without_content() {
+        let f = fixture();
+        let path = path_in(&f, "segredo.txt");
+        call(&f, "file_write", json!({ "path": path, "content": "CONTEUDO-SECRETO-XYZ" })).unwrap();
+        let _ = call(&f, "file_read", json!({ "path": path_in(&f, "nao-existe.txt") }));
+        let text = f.log.tail(50).unwrap().join("\n");
+        assert!(text.contains("tool=file_write"));
+        assert!(text.contains("requester=Cortex"));
+        assert!(text.contains("result=ok bytes=20"));
+        assert!(text.contains("result=error:not_found"));
+        assert!(!text.contains("CONTEUDO-SECRETO-XYZ"));
+    }
+
+    #[test]
+    fn windows_path_rules() {
+        for bad in [
+            r"\\servidor\share\a",
+            r"\\?\C:\a",
+            r"\\.\COM1",
+            r"C:\a\arquivo.txt:fluxo",
+            r"C:\a\CON",
+            r"C:\a\con.txt",
+            r"C:\a\LPT1",
+            r"C:\a\b.",
+            r"C:\a\b ",
+            r"1:\a",
+        ] {
+            assert!(windows_path_forbidden(bad), "{bad}");
+        }
+        for good in [r"C:\Users\fe\doc.txt", r"C:/Users/fe/doc.txt", r"C:\a\COM10", r"C:\a\console.txt", "/home/fe/doc.txt"] {
+            assert!(!windows_path_forbidden(good), "{good}");
+        }
+    }
+
+    #[test]
+    fn dangerous_extension_rules() {
+        assert!(dangerous_extension(Path::new("/a/run.SH")));
+        assert!(dangerous_extension(Path::new("/a/setup.exe")));
+        assert!(dangerous_extension(Path::new("/Applications/X.app")));
+        assert!(dangerous_extension(Path::new("/a/X.app/Contents/Info.plist")));
+        assert!(!dangerous_extension(Path::new("/a/doc.pdf")));
+        assert!(!dangerous_extension(Path::new("/a/pasta")));
+    }
+}

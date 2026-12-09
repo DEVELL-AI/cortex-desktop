@@ -1,0 +1,7 @@
+target/
+**/target/
+__pycache__/
+.pytest_cache/
+*.pyc
+.DS_Store
+.write_test

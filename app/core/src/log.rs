@@ -1,0 +1,348 @@
+//! Log local com rotação e sem segredos.
+//!
+//! Toda linha passa por [`redact`] antes de ir ao disco: tokens, senhas, o
+//! cabeçalho Authorization, códigos de pareamento e qualquer palavra longa
+//! (32+ caracteres, típica de token/hash) viram `[redigido]`. Quebras de linha
+//! da mensagem são trocadas por espaço, para ninguém forjar linhas do log.
+
+use std::fs::{self, OpenOptions};
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+const REDACTED: &str = "[redigido]";
+/// Tamanho máximo de uma mensagem, em caracteres.
+const MAX_MESSAGE_CHARS: usize = 2000;
+/// Palavras com este tamanho ou mais são tratadas como segredo.
+const LONG_WORD_LEN: usize = 32;
+
+/// Chaves cujo valor é sempre mascarado quando aparecem como `chave=valor`,
+/// `chave: valor` ou `"chave":"valor"`.
+const SECRET_KEYS: &[&str] = &[
+    "token",
+    "secret",
+    "password",
+    "senha",
+    "authorization",
+    "api_key",
+    "apikey",
+    "pairing_code",
+    "codigo",
+];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Level {
+    Info,
+    Warn,
+    Error,
+}
+
+impl Level {
+    fn as_str(self) -> &'static str {
+        match self {
+            Level::Info => "INFO",
+            Level::Warn => "WARN",
+            Level::Error => "ERROR",
+        }
+    }
+}
+
+/// Mascara o valor depois de `key`. Para `ws_sep` (ex.: "Bearer abc") aceita só
+/// espaço como separador; nos demais exige `=` ou `:`.
+fn mask_after(input: &str, key: &str, ws_sep: bool) -> String {
+    let lower = input.to_ascii_lowercase(); // mantém os offsets em bytes
+    let bytes = input.as_bytes();
+    let mut out = String::with_capacity(input.len());
+    let mut pos = 0;
+    while let Some(rel) = lower[pos..].find(key) {
+        let key_end = pos + rel + key.len();
+        let mut i = key_end;
+        let mut saw_ws = false;
+        while i < bytes.len() && matches!(bytes[i], b'"' | b'\'' | b' ' | b'\t') {
+            if matches!(bytes[i], b' ' | b'\t') {
+                saw_ws = true;
+            }
+            i += 1;
+        }
+        let mut has_sep = false;
+        if i < bytes.len() && matches!(bytes[i], b'=' | b':') {
+            has_sep = true;
+            i += 1;
+            while i < bytes.len() && matches!(bytes[i], b'"' | b'\'' | b' ' | b'\t') {
+                i += 1;
+            }
+        }
+        let value_start = i;
+        let mut j = value_start;
+        while j < bytes.len()
+            && !matches!(
+                bytes[j],
+                b' ' | b'\t' | b'"' | b'\'' | b',' | b'}' | b'&' | b'\n' | b'\r'
+            )
+        {
+            j += 1;
+        }
+        if (has_sep || (ws_sep && saw_ws)) && j > value_start {
+            out.push_str(&input[pos..value_start]);
+            out.push_str(REDACTED);
+            pos = j;
+        } else {
+            out.push_str(&input[pos..key_end]);
+            pos = key_end;
+        }
+    }
+    out.push_str(&input[pos..]);
+    out
+}
+
+/// Mascara palavras longas (alfanuméricos, `-`, `_`, `+`, `=`).
+fn mask_long_words(input: &str) -> String {
+    fn is_word(c: char) -> bool {
+        c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '+' | '=')
+    }
+    let mut out = String::with_capacity(input.len());
+    let mut word = String::new();
+    let flush = |word: &mut String, out: &mut String| {
+        if word.chars().count() >= LONG_WORD_LEN {
+            out.push_str(REDACTED);
+        } else {
+            out.push_str(word);
+        }
+        word.clear();
+    };
+    for c in input.chars() {
+        if is_word(c) {
+            word.push(c);
+        } else {
+            flush(&mut word, &mut out);
+            out.push(c);
+        }
+    }
+    flush(&mut word, &mut out);
+    out
+}
+
+/// Remove segredos conhecidos de uma mensagem de log.
+pub fn redact(message: &str) -> String {
+    let mut text = mask_after(message, "bearer", true);
+    for key in SECRET_KEYS {
+        text = mask_after(&text, key, false);
+    }
+    mask_long_words(&text)
+}
+
+/// Formata segundos Unix como `AAAA-MM-DDTHH:MM:SSZ` (UTC), sem depender de crate.
+fn format_utc(secs: u64) -> String {
+    let days = (secs / 86_400) as i64;
+    let rem = secs % 86_400;
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let year = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = if month <= 2 { year + 1 } else { year };
+    format!(
+        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z",
+        rem / 3600,
+        rem % 3600 / 60,
+        rem % 60
+    )
+}
+
+/// Log em arquivo com rotação por tamanho.
+pub struct LocalLog {
+    path: PathBuf,
+    max_bytes: u64,
+    /// Quantos arquivos antigos manter (`.1` até `.N`). Zero = só trunca.
+    max_files: usize,
+    lock: Mutex<()>,
+}
+
+impl LocalLog {
+    pub fn new(path: impl Into<PathBuf>, max_bytes: u64, max_files: usize) -> Self {
+        Self {
+            path: path.into(),
+            max_bytes: max_bytes.max(1),
+            max_files,
+            lock: Mutex::new(()),
+        }
+    }
+
+    fn rotated(&self, index: usize) -> PathBuf {
+        let mut name = self.path.as_os_str().to_owned();
+        name.push(format!(".{index}"));
+        PathBuf::from(name)
+    }
+
+    fn rotate(&self) -> io::Result<()> {
+        if self.max_files == 0 {
+            return fs::remove_file(&self.path);
+        }
+        let _ = fs::remove_file(self.rotated(self.max_files));
+        for i in (1..self.max_files).rev() {
+            let from = self.rotated(i);
+            if from.exists() {
+                fs::rename(&from, self.rotated(i + 1))?;
+            }
+        }
+        fs::rename(&self.path, self.rotated(1))
+    }
+
+    /// Acrescenta uma linha ao log, já sem segredos.
+    pub fn append(&self, level: Level, message: &str) -> io::Result<()> {
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        self.append_at(now, level, message)
+    }
+
+    fn append_at(&self, secs: u64, level: Level, message: &str) -> io::Result<()> {
+        let _guard = self.lock.lock().unwrap_or_else(|p| p.into_inner());
+        let single_line: String = message
+            .chars()
+            .take(MAX_MESSAGE_CHARS)
+            .map(|c| if c == '\n' || c == '\r' { ' ' } else { c })
+            .collect();
+        let line = format!(
+            "{} {} {}\n",
+            format_utc(secs),
+            level.as_str(),
+            redact(&single_line)
+        );
+        if let Some(parent) = self.path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let current = fs::metadata(&self.path).map(|m| m.len()).unwrap_or(0);
+        if current > 0 && current + line.len() as u64 > self.max_bytes {
+            self.rotate()?;
+        }
+        let mut options = OpenOptions::new();
+        options.create(true).append(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        options.open(&self.path)?.write_all(line.as_bytes())
+    }
+
+    /// Últimas `n` linhas do arquivo atual (para a tela de log).
+    pub fn tail(&self, n: usize) -> io::Result<Vec<String>> {
+        let _guard = self.lock.lock().unwrap_or_else(|p| p.into_inner());
+        match fs::read_to_string(&self.path) {
+            Ok(text) => {
+                let lines: Vec<String> = text.lines().map(str::to_owned).collect();
+                let start = lines.len().saturating_sub(n);
+                Ok(lines[start..].to_vec())
+            }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
+            Err(e) => Err(e),
+        }
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::TempDir;
+
+    #[test]
+    fn redacts_key_value_pairs() {
+        assert_eq!(redact("login token=abc123 ok"), format!("login token={REDACTED} ok"));
+        assert!(!redact(r#"{"token":"abc123","x":1}"#).contains("abc123"));
+        assert!(!redact("password: hunter2").contains("hunter2"));
+        assert!(!redact("senha=minhaSenha").contains("minhaSenha"));
+        assert!(!redact("pairing_code=ABCD-2345").contains("ABCD-2345"));
+    }
+
+    #[test]
+    fn redacts_bearer_and_authorization() {
+        assert!(!redact("Authorization: Bearer abc.def").contains("abc.def"));
+        assert!(!redact("header bearer xyz789").contains("xyz789"));
+    }
+
+    #[test]
+    fn redacts_long_secret_looking_words() {
+        let secret = "a".repeat(40);
+        let out = redact(&format!("recebido {secret} fim"));
+        assert!(!out.contains(&secret));
+        assert!(out.contains("recebido") && out.contains("fim"));
+    }
+
+    #[test]
+    fn keeps_normal_messages_untouched() {
+        let msg = "Conectado ao servidor; pasta liberada: /Users/ana/Documentos";
+        assert_eq!(redact(msg), msg);
+        // "tokens_total" não é a chave "token" seguida de separador: fica intacto
+        assert_eq!(redact("tokens_total=3"), "tokens_total=3");
+    }
+
+    #[test]
+    fn handles_non_ascii_without_panicking() {
+        let out = redact("ação concluída token=çãõ senha: ñ fim");
+        assert!(out.contains("ação concluída"));
+        assert!(!out.contains("çãõ"));
+    }
+
+    #[test]
+    fn format_utc_known_values() {
+        assert_eq!(format_utc(0), "1970-01-01T00:00:00Z");
+        assert_eq!(format_utc(1_700_000_000), "2023-11-14T22:13:20Z");
+    }
+
+    #[test]
+    fn newlines_cannot_forge_lines() {
+        let dir = TempDir::new().unwrap();
+        let log = LocalLog::new(dir.path().join("app.log"), 10_000, 2);
+        log.append(Level::Info, "linha1\n2026-01-01T00:00:00Z ERROR falsa").unwrap();
+        assert_eq!(log.tail(10).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn rotates_and_keeps_only_max_files() {
+        let dir = TempDir::new().unwrap();
+        let log = LocalLog::new(dir.path().join("app.log"), 120, 2);
+        for i in 0..30 {
+            log.append(Level::Info, &format!("mensagem numero {i}")).unwrap();
+        }
+        assert!(dir.path().join("app.log").exists());
+        assert!(dir.path().join("app.log.1").exists());
+        assert!(dir.path().join("app.log.2").exists());
+        assert!(!dir.path().join("app.log.3").exists());
+        // o arquivo atual respeita o limite (uma linha pode ultrapassar só se for sozinha)
+        assert!(fs::metadata(dir.path().join("app.log")).unwrap().len() <= 120);
+    }
+
+    #[test]
+    fn tail_returns_last_lines_and_empty_when_missing() {
+        let dir = TempDir::new().unwrap();
+        let log = LocalLog::new(dir.path().join("app.log"), 10_000, 1);
+        assert!(log.tail(5).unwrap().is_empty());
+        for i in 0..5 {
+            log.append(Level::Warn, &format!("m{i}")).unwrap();
+        }
+        let last = log.tail(2).unwrap();
+        assert_eq!(last.len(), 2);
+        assert!(last[1].ends_with("m4"));
+        assert!(last[1].contains("WARN"));
+    }
+
+    #[test]
+    fn secrets_never_reach_the_file() {
+        let dir = TempDir::new().unwrap();
+        let log = LocalLog::new(dir.path().join("app.log"), 10_000, 1);
+        log.append(Level::Error, "falha com token=SEGREDO123 no envio").unwrap();
+        let text = fs::read_to_string(log.path()).unwrap();
+        assert!(!text.contains("SEGREDO123"));
+    }
+}

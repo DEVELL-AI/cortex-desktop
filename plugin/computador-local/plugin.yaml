@@ -1,0 +1,25 @@
+name: "Local computer"
+name_en: "Local computer"
+name_pt: "Computador local"
+slug: computador-local
+version: 0.1.0
+description: "Pairs the Cortex Desktop app (Mac/Windows) to this Cortex and runs open/close/list apps and read/write/list files ON THE PAIRED COMPUTER, only inside folders and apps the user allowed in the app. Without a paired app it keeps the old server warning."
+description_en: "Pairs the Cortex Desktop app (Mac/Windows) to this Cortex and runs open/close/list apps and read/write/list files ON THE PAIRED COMPUTER, only inside folders and apps the user allowed in the app. Without a paired app it keeps the old server warning."
+description_pt: "Pareia o app Cortex Desktop (Mac/Windows) a este Cortex e executa abrir, fechar e listar apps e ler, gravar e listar arquivos NO COMPUTADOR PAREADO, só dentro das pastas e apps que o usuário liberou no app. Sem app pareado, mantém o aviso antigo de servidor."
+author: Devell
+# Nasce DESLIGADO e assim fica até o dono ligar de propósito. Ligar abre a porta do servidor
+# do protocolo (127.0.0.1) e registra as ferramentas.
+enabled: false
+# min_mode "full" é o nível mais restrito que o formato permite: o plugin lê e grava arquivos
+# e fecha apps no computador do dono. É o piso do plugin; o nível de cada ferramenta é
+# declarado no register(): local_file_* e javis_app_close em full, javis_app_open em safe,
+# javis_app_list em readonly.
+min_mode: full
+tools:
+  - javis_app_list
+  - javis_app_open
+  - javis_app_close
+  - local_file_read
+  - local_file_write
+  - local_file_list
+hooks: []

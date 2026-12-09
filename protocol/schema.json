@@ -1,0 +1,524 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://devell.com.br/cortex-desktop/protocol/v1/schema.json",
+  "title": "Cortex Desktop Protocol v1",
+  "description": "Contrato JSON entre o app Cortex Desktop (cliente) e o plugin 'Computador local' (servidor). Toda mensagem enviada por qualquer lado DEVE validar contra este schema. Quem recebe ignora campos desconhecidos dentro de payload (compatibilidade entre versoes menores), mas quem envia na v1 nunca emite campos fora do schema. As regras que um schema nao expressa (caminhos, pausa, limites de quadro, pareamento) estao em PROTOCOL.md.",
+  "oneOf": [
+    { "$ref": "#/$defs/hello" },
+    { "$ref": "#/$defs/welcome" },
+    { "$ref": "#/$defs/request" },
+    { "$ref": "#/$defs/response" },
+    { "$ref": "#/$defs/cancel" },
+    { "$ref": "#/$defs/event" },
+    { "$ref": "#/$defs/ping" },
+    { "$ref": "#/$defs/pong" },
+    { "$ref": "#/$defs/revoked" },
+    { "$ref": "#/$defs/error" }
+  ],
+  "$defs": {
+    "messageId": {
+      "description": "Identificador unico da mensagem dentro da conexao. Em 'response' repete o id do 'request' respondido.",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{8,64}$"
+    },
+    "timestamp": {
+      "description": "Data e hora RFC 3339 em UTC, por exemplo 2026-12-09T13:00:00Z.",
+      "type": "string",
+      "format": "date-time",
+      "maxLength": 40
+    },
+    "absolutePath": {
+      "description": "Caminho absoluto no formato nativo do sistema. As regras (sem '..', sem symlink para fora, dentro de pasta liberada) estao em PROTOCOL.md secao 8 e sao aplicadas pelo app, nao pelo schema.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 4096
+    },
+    "tool": {
+      "enum": ["app_list", "app_open", "app_close", "file_read", "file_write", "file_list"]
+    },
+    "requestErrorCode": {
+      "description": "Codigos de erro de uma ferramenta (response com ok=false).",
+      "enum": [
+        "permission_denied", "paused", "not_found", "timeout", "invalid_params",
+        "already_exists", "too_large", "not_a_file", "not_a_directory",
+        "user_declined", "unsupported_tool", "cancelled", "internal"
+      ]
+    },
+    "connectionErrorCode": {
+      "description": "Codigos de erro da conexao (mensagem 'error').",
+      "enum": [
+        "unsupported_version", "pairing_invalid", "pairing_expired", "rate_limited",
+        "token_invalid", "token_revoked", "bad_frame", "hello_timeout", "replaced", "internal"
+      ]
+    },
+
+    "hello": {
+      "description": "App para servidor. Primeira mensagem apos abrir o WebSocket, em ate 10 s.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["v", "id", "type", "payload"],
+      "properties": {
+        "v": { "const": 1 },
+        "id": { "$ref": "#/$defs/messageId" },
+        "type": { "const": "hello" },
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["auth", "device"],
+          "properties": {
+            "auth": {
+              "oneOf": [
+                {
+                  "description": "Primeira conexao: codigo de pareamento gerado no dashboard.",
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["method", "code"],
+                  "properties": {
+                    "method": { "const": "pairing_code" },
+                    "code": { "type": "string", "pattern": "^[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$" }
+                  }
+                },
+                {
+                  "description": "Reconexao: token de sessao recebido no pareamento.",
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["method", "token"],
+                  "properties": {
+                    "method": { "const": "token" },
+                    "token": { "type": "string", "pattern": "^[A-Za-z0-9_-]{43}$" }
+                  }
+                }
+              ]
+            },
+            "device": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["name", "os", "app_version", "locale"],
+              "properties": {
+                "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+                "os": { "enum": ["macos", "windows"] },
+                "app_version": { "type": "string", "maxLength": 32 },
+                "locale": { "enum": ["pt-BR", "en"] }
+              }
+            },
+            "paused": { "description": "Estado do botao Pausar ao conectar. Padrao false.", "type": "boolean" }
+          }
+        }
+      }
+    },
+
+    "welcome": {
+      "description": "Servidor para app. Aceita o hello. O campo token so vem no primeiro pareamento, uma unica vez.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["v", "id", "type", "payload"],
+      "properties": {
+        "v": { "const": 1 },
+        "id": { "$ref": "#/$defs/messageId" },
+        "type": { "const": "welcome" },
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["device_id", "session_id", "heartbeat_interval_s", "limits"],
+          "properties": {
+            "device_id": { "type": "string", "pattern": "^[A-Za-z0-9_-]{8,64}$" },
+            "session_id": { "type": "string", "pattern": "^[A-Za-z0-9_-]{8,64}$" },
+            "token": { "type": "string", "pattern": "^[A-Za-z0-9_-]{43}$" },
+            "heartbeat_interval_s": { "type": "integer", "minimum": 5, "maximum": 120 },
+            "limits": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["max_frame_bytes", "max_file_bytes", "max_list_entries", "max_timeout_ms"],
+              "properties": {
+                "max_frame_bytes": { "type": "integer", "maximum": 2097152 },
+                "max_file_bytes": { "type": "integer", "maximum": 1048576 },
+                "max_list_entries": { "type": "integer", "maximum": 500 },
+                "max_timeout_ms": { "type": "integer", "maximum": 120000 }
+              }
+            }
+          }
+        }
+      }
+    },
+
+    "request": {
+      "description": "Servidor para app. Pede a execucao de uma ferramenta local.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["v", "id", "type", "payload"],
+      "properties": {
+        "v": { "const": 1 },
+        "id": { "$ref": "#/$defs/messageId" },
+        "type": { "const": "request" },
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["tool", "params"],
+          "properties": {
+            "tool": { "$ref": "#/$defs/tool" },
+            "params": { "type": "object" },
+            "timeout_ms": { "type": "integer", "minimum": 1000, "maximum": 120000, "default": 30000 },
+            "requester": {
+              "description": "Quem pediu, para o log local e o aviso na tela. Texto curto, nunca segredo.",
+              "type": "object",
+              "additionalProperties": false,
+              "properties": { "label": { "type": "string", "maxLength": 80 } }
+            }
+          },
+          "allOf": [
+            { "if": { "properties": { "tool": { "const": "app_list" } } }, "then": { "properties": { "params": { "$ref": "#/$defs/appListParams" } } } },
+            { "if": { "properties": { "tool": { "const": "app_open" } } }, "then": { "properties": { "params": { "$ref": "#/$defs/appOpenParams" } } } },
+            { "if": { "properties": { "tool": { "const": "app_close" } } }, "then": { "properties": { "params": { "$ref": "#/$defs/appCloseParams" } } } },
+            { "if": { "properties": { "tool": { "const": "file_read" } } }, "then": { "properties": { "params": { "$ref": "#/$defs/fileReadParams" } } } },
+            { "if": { "properties": { "tool": { "const": "file_write" } } }, "then": { "properties": { "params": { "$ref": "#/$defs/fileWriteParams" } } } },
+            { "if": { "properties": { "tool": { "const": "file_list" } } }, "then": { "properties": { "params": { "$ref": "#/$defs/fileListParams" } } } }
+          ]
+        }
+      }
+    },
+
+    "appListParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": { "scope": { "enum": ["installed", "running", "all"], "default": "all" } }
+    },
+    "appOpenParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["target"],
+      "properties": {
+        "target": { "type": "string", "minLength": 1, "maxLength": 2048 },
+        "kind": { "enum": ["name", "url", "path"], "default": "name" }
+      }
+    },
+    "appCloseParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "force": { "type": "boolean", "default": false }
+      }
+    },
+    "fileReadParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path"],
+      "properties": {
+        "path": { "$ref": "#/$defs/absolutePath" },
+        "encoding": { "enum": ["utf8", "base64"], "default": "utf8" },
+        "max_bytes": { "type": "integer", "minimum": 1, "maximum": 1048576, "default": 1048576 }
+      }
+    },
+    "fileWriteParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "content"],
+      "properties": {
+        "path": { "$ref": "#/$defs/absolutePath" },
+        "content": { "type": "string", "maxLength": 1500000 },
+        "encoding": { "enum": ["utf8", "base64"], "default": "utf8" },
+        "mode": { "enum": ["create", "overwrite", "append"], "default": "create" }
+      }
+    },
+    "fileListParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path"],
+      "properties": {
+        "path": { "$ref": "#/$defs/absolutePath" },
+        "max_entries": { "type": "integer", "minimum": 1, "maximum": 500, "default": 500 }
+      }
+    },
+
+    "response": {
+      "description": "App para servidor. Resposta a um request, com o mesmo id. ok=true traz tool e result; ok=false traz error.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["v", "id", "type", "payload"],
+      "properties": {
+        "v": { "const": 1 },
+        "id": { "$ref": "#/$defs/messageId" },
+        "type": { "const": "response" },
+        "payload": {
+          "oneOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["ok", "tool", "result"],
+              "properties": {
+                "ok": { "const": true },
+                "tool": { "$ref": "#/$defs/tool" },
+                "result": { "type": "object" }
+              },
+              "allOf": [
+                { "if": { "properties": { "tool": { "const": "app_list" } } }, "then": { "properties": { "result": { "$ref": "#/$defs/appListResult" } } } },
+                { "if": { "properties": { "tool": { "const": "app_open" } } }, "then": { "properties": { "result": { "$ref": "#/$defs/appOpenResult" } } } },
+                { "if": { "properties": { "tool": { "const": "app_close" } } }, "then": { "properties": { "result": { "$ref": "#/$defs/appCloseResult" } } } },
+                { "if": { "properties": { "tool": { "const": "file_read" } } }, "then": { "properties": { "result": { "$ref": "#/$defs/fileReadResult" } } } },
+                { "if": { "properties": { "tool": { "const": "file_write" } } }, "then": { "properties": { "result": { "$ref": "#/$defs/fileWriteResult" } } } },
+                { "if": { "properties": { "tool": { "const": "file_list" } } }, "then": { "properties": { "result": { "$ref": "#/$defs/fileListResult" } } } }
+              ]
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["ok", "error"],
+              "properties": {
+                "ok": { "const": false },
+                "tool": { "$ref": "#/$defs/tool" },
+                "error": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["code", "message"],
+                  "properties": {
+                    "code": { "$ref": "#/$defs/requestErrorCode" },
+                    "message": { "description": "Texto curto para humanos, sem segredos e sem caminhos fora das pastas liberadas.", "type": "string", "maxLength": 500 }
+                  }
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+
+    "appListResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["installed", "running"],
+      "properties": {
+        "installed": {
+          "type": "array",
+          "maxItems": 1000,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "allowed"],
+            "properties": {
+              "name": { "type": "string", "maxLength": 256 },
+              "allowed": { "description": "true se o usuario liberou este app para abrir e fechar.", "type": "boolean" }
+            }
+          }
+        },
+        "running": {
+          "type": "array",
+          "maxItems": 1000,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "allowed"],
+            "properties": {
+              "name": { "type": "string", "maxLength": 256 },
+              "pid": { "type": "integer", "minimum": 0 },
+              "allowed": { "type": "boolean" }
+            }
+          }
+        }
+      }
+    },
+    "appOpenResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["opened", "verified"],
+      "properties": {
+        "opened": { "type": "boolean" },
+        "verified": { "description": "true somente se o app leu de volta que o processo ou a janela existe. false significa pedido enviado, sem confirmacao.", "type": "boolean" },
+        "name": { "type": "string", "maxLength": 256 }
+      }
+    },
+    "appCloseResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["closed", "forced"],
+      "properties": {
+        "closed": { "type": "boolean" },
+        "forced": { "type": "boolean" },
+        "name": { "type": "string", "maxLength": 256 }
+      }
+    },
+    "fileReadResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "encoding", "content", "size", "truncated"],
+      "properties": {
+        "path": { "$ref": "#/$defs/absolutePath" },
+        "encoding": { "enum": ["utf8", "base64"] },
+        "content": { "type": "string", "maxLength": 1500000 },
+        "size": { "description": "Tamanho real do arquivo em bytes.", "type": "integer", "minimum": 0 },
+        "truncated": { "description": "true se content traz menos que o arquivo inteiro.", "type": "boolean" },
+        "modified_at": { "$ref": "#/$defs/timestamp" }
+      }
+    },
+    "fileWriteResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "bytes_written", "created"],
+      "properties": {
+        "path": { "$ref": "#/$defs/absolutePath" },
+        "bytes_written": { "type": "integer", "minimum": 0, "maximum": 1048576 },
+        "created": { "type": "boolean" }
+      }
+    },
+    "fileListResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "entries", "truncated"],
+      "properties": {
+        "path": { "$ref": "#/$defs/absolutePath" },
+        "truncated": { "type": "boolean" },
+        "entries": {
+          "type": "array",
+          "maxItems": 500,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "type"],
+            "properties": {
+              "name": { "type": "string", "maxLength": 255 },
+              "type": { "enum": ["file", "dir", "symlink", "other"] },
+              "size": { "type": "integer", "minimum": 0 },
+              "modified_at": { "$ref": "#/$defs/timestamp" }
+            }
+          }
+        }
+      }
+    },
+
+    "cancel": {
+      "description": "Servidor para app. Desiste de um request em andamento; o app responde ao request original com cancelled se ainda nao terminou.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["v", "id", "type", "payload"],
+      "properties": {
+        "v": { "const": 1 },
+        "id": { "$ref": "#/$defs/messageId" },
+        "type": { "const": "cancel" },
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["target_id"],
+          "properties": { "target_id": { "$ref": "#/$defs/messageId" } }
+        }
+      }
+    },
+
+    "event": {
+      "description": "App para servidor. Aviso espontaneo, sem resposta.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["v", "id", "type", "payload"],
+      "properties": {
+        "v": { "const": 1 },
+        "id": { "$ref": "#/$defs/messageId" },
+        "type": { "const": "event" },
+        "payload": {
+          "oneOf": [
+            {
+              "description": "O usuario apertou Pausar ou Retomar.",
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["name", "paused"],
+              "properties": { "name": { "const": "pause_changed" }, "paused": { "type": "boolean" } }
+            },
+            {
+              "description": "O usuario mudou as pastas ou apps liberados. Envia so contagens, nunca os caminhos.",
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["name", "folders_count", "apps_count"],
+              "properties": {
+                "name": { "const": "permissions_changed" },
+                "folders_count": { "type": "integer", "minimum": 0 },
+                "apps_count": { "type": "integer", "minimum": 0 }
+              }
+            },
+            {
+              "description": "Linha do log local de uma acao, para o log visivel no dashboard.",
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["name", "at", "tool", "outcome"],
+              "properties": {
+                "name": { "const": "action_log" },
+                "at": { "$ref": "#/$defs/timestamp" },
+                "request_id": { "$ref": "#/$defs/messageId" },
+                "tool": { "$ref": "#/$defs/tool" },
+                "requester": { "type": "string", "maxLength": 80 },
+                "target": { "description": "Alvo da acao (caminho ou nome do app), sem conteudo de arquivo.", "type": "string", "maxLength": 512 },
+                "outcome": { "enum": ["ok", "error"] },
+                "error_code": { "$ref": "#/$defs/requestErrorCode" }
+              }
+            }
+          ]
+        }
+      }
+    },
+
+    "ping": {
+      "description": "Servidor para app, a cada heartbeat_interval_s.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["v", "id", "type", "payload"],
+      "properties": {
+        "v": { "const": 1 },
+        "id": { "$ref": "#/$defs/messageId" },
+        "type": { "const": "ping" },
+        "payload": { "type": "object", "additionalProperties": false }
+      }
+    },
+    "pong": {
+      "description": "App para servidor. Repete o id do ping e informa o estado de pausa.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["v", "id", "type", "payload"],
+      "properties": {
+        "v": { "const": 1 },
+        "id": { "$ref": "#/$defs/messageId" },
+        "type": { "const": "pong" },
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["paused"],
+          "properties": { "paused": { "type": "boolean" } }
+        }
+      }
+    },
+
+    "revoked": {
+      "description": "Servidor para app. O dono revogou este dispositivo no dashboard. O servidor fecha a conexao em seguida (codigo 4001) e o app apaga o token do cofre.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["v", "id", "type", "payload"],
+      "properties": {
+        "v": { "const": 1 },
+        "id": { "$ref": "#/$defs/messageId" },
+        "type": { "const": "revoked" },
+        "payload": { "type": "object", "additionalProperties": false }
+      }
+    },
+
+    "error": {
+      "description": "Servidor para app. Erro de conexao ou de handshake (nao de ferramenta). Quando fatal, o servidor fecha a conexao em seguida.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["v", "id", "type", "payload"],
+      "properties": {
+        "v": { "const": 1 },
+        "id": { "$ref": "#/$defs/messageId" },
+        "type": { "const": "error" },
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["code", "message", "fatal"],
+          "properties": {
+            "code": { "$ref": "#/$defs/connectionErrorCode" },
+            "message": { "type": "string", "maxLength": 500 },
+            "fatal": { "type": "boolean" },
+            "reply_to": { "$ref": "#/$defs/messageId" },
+            "retry_after_s": { "type": "integer", "minimum": 1 },
+            "supported_versions": { "type": "array", "items": { "type": "integer" } }
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,158 @@
+/* Interface do Cortex Desktop: clara, sóbria, sem enfeite. Tamanho de janela pequeno. */
+
+:root {
+  --fundo: #f6f5f2;
+  --cartao: #ffffff;
+  --texto: #1d1d1f;
+  --fraco: #6b6b70;
+  --borda: #e2e0da;
+  --destaque: #b4541f;
+  --ok: #1f7a4d;
+  --erro: #a52222;
+  --espera: #a5791f;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --fundo: #17171a;
+    --cartao: #1f1f24;
+    --texto: #f2f1ee;
+    --fraco: #a3a3ab;
+    --borda: #33333a;
+    --destaque: #e07a45;
+  }
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  padding: 0 0 48px;
+  font: 14px/1.5 -apple-system, "Segoe UI", Roboto, sans-serif;
+  color: var(--texto);
+  background: var(--fundo);
+}
+
+.topo {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 20px;
+  background: var(--cartao);
+  border-bottom: 1px solid var(--borda);
+}
+
+.marca { display: flex; align-items: center; gap: 10px; }
+.marca h1 { font-size: 15px; margin: 0; font-weight: 600; }
+
+.ponto { width: 10px; height: 10px; border-radius: 50%; background: var(--fraco); }
+.ponto.ok { background: var(--ok); }
+.ponto.espera { background: var(--espera); }
+.ponto.erro { background: var(--erro); }
+
+.estado { font-size: 13px; color: var(--fraco); }
+
+.idiomas { display: flex; gap: 4px; }
+.idioma {
+  border: 1px solid var(--borda);
+  background: transparent;
+  color: var(--fraco);
+  border-radius: 6px;
+  padding: 2px 8px;
+  font-size: 12px;
+  cursor: pointer;
+}
+.idioma.ativo { color: var(--texto); border-color: var(--destaque); }
+
+main { display: grid; gap: 14px; padding: 16px 20px 0; }
+
+.cartao {
+  background: var(--cartao);
+  border: 1px solid var(--borda);
+  border-radius: 10px;
+  padding: 14px 16px;
+}
+
+.cartao h2 { margin: 0 0 4px; font-size: 14px; font-weight: 600; }
+.dica { margin: 0 0 12px; font-size: 12px; color: var(--fraco); }
+
+.campo { display: block; margin-bottom: 10px; }
+.campo span { display: block; font-size: 12px; color: var(--fraco); margin-bottom: 4px; }
+
+input[type="url"], input[type="text"] {
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid var(--borda);
+  border-radius: 8px;
+  background: var(--fundo);
+  color: var(--texto);
+  font: inherit;
+}
+
+.linha { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.linha input[type="text"] { flex: 1 1 180px; }
+
+.botao {
+  border: 1px solid var(--borda);
+  background: var(--fundo);
+  color: var(--texto);
+  border-radius: 8px;
+  padding: 8px 12px;
+  font: inherit;
+  cursor: pointer;
+}
+.botao:hover { border-color: var(--destaque); }
+.botao.destaque { border-color: var(--destaque); color: var(--destaque); font-weight: 600; }
+.botao.perigo { color: var(--erro); }
+.botao:disabled { opacity: .5; cursor: default; }
+
+.lista { list-style: none; margin: 0 0 10px; padding: 0; }
+.lista li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 0;
+  border-bottom: 1px solid var(--borda);
+  font-size: 13px;
+  word-break: break-all;
+}
+.lista li:last-child { border-bottom: none; }
+.lista .vazio { color: var(--fraco); font-style: italic; }
+.lista button {
+  border: none;
+  background: transparent;
+  color: var(--erro);
+  cursor: pointer;
+  font: inherit;
+  font-size: 12px;
+}
+
+.aviso { margin: 10px 0 0; font-size: 12px; color: var(--erro); }
+.aviso.ok { color: var(--ok); }
+
+.registro {
+  margin: 0;
+  max-height: 220px;
+  overflow: auto;
+  background: var(--fundo);
+  border: 1px solid var(--borda);
+  border-radius: 8px;
+  padding: 10px;
+  font: 12px/1.45 ui-monospace, "SF Mono", Consolas, monospace;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+.rodape {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 20px 0;
+  font-size: 11px;
+  color: var(--fraco);
+}

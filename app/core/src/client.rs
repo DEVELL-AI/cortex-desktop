@@ -438,9 +438,12 @@ impl Client {
         request
             .headers_mut()
             .insert("Sec-WebSocket-Protocol", HeaderValue::from_static(SUBPROTOCOL));
-        let ws_config = WebSocketConfig::default()
-            .max_message_size(Some(MAX_FRAME_BYTES))
-            .max_frame_size(Some(MAX_FRAME_BYTES));
+        // Limite de quadro e de mensagem iguais ao do protocolo: nada maior é aceito.
+        let ws_config = WebSocketConfig {
+            max_message_size: Some(MAX_FRAME_BYTES),
+            max_frame_size: Some(MAX_FRAME_BYTES),
+            ..WebSocketConfig::default()
+        };
 
         if secure {
             let config = match self.tls_config() {

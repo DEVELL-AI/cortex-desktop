@@ -1,4 +1,4 @@
-//! Configuração local do app (idioma, servidor, pausa, pastas liberadas).
+//! Configuração local do app (idioma, servidor, pausa, pastas e apps liberados).
 //!
 //! O token NUNCA entra aqui: ele vive só no cofre do sistema (ver `vault`).
 //! Esta struct nem tem campo para segredo, de propósito.
@@ -51,6 +51,8 @@ pub struct AppConfig {
     pub paused: bool,
     /// Pastas liberadas pelo usuário.
     pub folders: Vec<PathBuf>,
+    /// Apps liberados pelo usuário (nomes normalizados, guardados em minúsculas).
+    pub apps: Vec<String>,
 }
 
 impl Default for AppConfig {
@@ -60,17 +62,32 @@ impl Default for AppConfig {
             server_url: String::new(),
             paused: false,
             folders: Vec::new(),
+            apps: Vec::new(),
         }
     }
 }
 
-/// Aceita só `wss://`. `ws://` apenas em build de depuração e para 127.0.0.1.
+/// Aceita só `wss://`. `ws://` apenas em build de depuração e só para o próprio computador.
+///
+/// O endereço é comparado pelo HOST inteiro, nunca por prefixo: `ws://127.0.0.1.exemplo.com`
+/// é um domínio de terceiro e continua recusado.
 pub fn validate_server_url(url: &str) -> Result<(), ConfigError> {
     if url.starts_with("wss://") && url.len() > "wss://".len() {
         return Ok(());
     }
-    if cfg!(debug_assertions) && url.starts_with("ws://127.0.0.1") {
-        return Ok(());
+    if cfg!(debug_assertions) {
+        if let Some(resto) = url.strip_prefix("ws://") {
+            let host = resto
+                .split(['/', '?', '#'])
+                .next()
+                .unwrap_or("")
+                .rsplit_once(':')
+                .map(|(h, _porta)| h)
+                .unwrap_or_else(|| resto.split(['/', '?', '#']).next().unwrap_or(""));
+            if host == "127.0.0.1" || host == "[::1]" {
+                return Ok(());
+            }
+        }
     }
     Err(ConfigError::InsecureServerUrl)
 }
@@ -125,6 +142,7 @@ mod tests {
             server_url: "wss://cortex.exemplo.com/desktop".into(),
             paused: true,
             folders: vec![PathBuf::from("/tmp/x")],
+            apps: vec!["safari".into(), "notas".into()],
         };
         cfg.save(&path).unwrap();
         assert_eq!(AppConfig::load(&path).unwrap(), cfg);
@@ -164,6 +182,14 @@ mod tests {
         assert_eq!(Language::from_locale("pt_PT"), Language::PtBr);
         assert_eq!(Language::from_locale("en-US"), Language::En);
         assert_eq!(Language::from_locale("vi-VN"), Language::En);
+    }
+
+    #[test]
+    fn loopback_prefix_is_not_loopback() {
+        // Em build de depuração o próprio computador é aceito, mas só o host inteiro.
+        assert!(validate_server_url("ws://127.0.0.1:8765/desktop").is_ok());
+        assert!(validate_server_url("ws://127.0.0.1.exemplo.com/desktop").is_err());
+        assert!(validate_server_url("ws://[::1]:8765/desktop").is_ok());
     }
 
     #[test]

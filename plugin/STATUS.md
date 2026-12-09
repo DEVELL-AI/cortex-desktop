@@ -1,27 +1,40 @@
-# Status do plugin Computador local (rascunho)
+# Status do plugin Computador local
 
 Data: 2026-12-09
 
-## Teste de verdade (única execução permitida pelo gate)
-Comando: `python3 -m pytest -q -x tests` na pasta do rascunho (Python 3.12.16, pytest 9.2.0).
+## Testes
 
-Resultado: 1 passou, 1 falhou (parou no primeiro erro por causa do `-x`). Os demais testes NÃO rodaram.
+Comando: `python3 -m pytest -q tests` dentro de `plugin/` (Python 3.12.16, pytest 9.2.0).
 
-Falha: `tests/test_hub.py::test_reconnect_with_token_replaces_old_connection`
-- Linha 63: `drain(ws1)` devolve lista vazia, então `msgs[0]` dá IndexError.
-- Esperado: a conexão antiga receber `error` com `code: replaced` e fechar com 4009 quando o app reconecta com o token.
-- A falha levou cerca de 10 s, o que sugere espera por timeout de fechamento, não erro imediato.
+Resultado: **132 testes passando**.
 
-## Causa
-NÃO confirmada. Li `hub.py` (`_handshake`, `_kick`, `_drop`) e `appsim.py` (`drain`) e a lógica parece correta
-no papel: `_kick` manda o `error` e depois chama `close(4009)`. Hipóteses a verificar rodando:
-1. `_kick` engole uma exceção em `conn.send` e pula o `close` (o `try` cobre os dois).
-2. `self._conn` já era `None` quando o ws2 chegou (o handler do ws1 terminou cedo), então nem houve kick.
-3. O fechamento da conexão antiga bloqueia o handshake do ws2 até o timeout de 10 s do fechamento.
+## Três testes ajustados nesta rodada
 
-Nenhum código foi alterado: sem rodar, qualquer correção seria palpite.
+1. `test_reconnect_with_token_replaces_old_connection` e 2. `test_new_pairing_revokes_the_previous_connection`
+   falhavam com lista vazia em `drain(ws1)`, mas o `close` 4009/4001 chegava certo. Causa não era o servidor:
+   a biblioteca cliente `websockets` 13.1 só entrega um quadro já recebido quando existe um `recv` pendente
+   no momento do fechamento. Com `drain` chamado depois do fechamento, o JSON `error`/`revoked` era perdido no
+   cliente. Corrigido com `spawn_drain()` em `tests/appsim.py`, que começa a ler antes da ação que derruba a
+   conexão. O servidor não mudou.
+
+3. `test_missing_subprotocol_is_closed` esperava fechamento 4400, mas sem `cortex-desktop.v1` no cabeçalho o
+   aperto de mão é recusado antes disso, com HTTP 400 (comportamento da própria `websockets` quando o servidor
+   exige o subprotocolo e o cliente não oferece). Virou `test_missing_subprotocol_is_rejected`, conferindo o
+   HTTP 400. É o comportamento correto e mais restritivo: nada do protocolo é falado antes de o subprotocolo
+   ser aceito.
+
+## O que o plugin entrega
+
+Ferramentas: `javis_app_list` (readonly), `javis_app_open` (safe), `javis_app_close`, `local_file_read`,
+`local_file_write`, `local_file_list` (full).
+
+Rotas HTTP: `POST pair`, `GET status`, `POST revoke`, `GET log` (registro visível no dashboard).
+
+Nasce com `enabled: false`: só liga quando o dono ligar de propósito, e ao ligar abre o servidor do protocolo
+em 127.0.0.1 (nenhuma porta exposta para fora).
 
 ## Pendente
-- Gravar `computador-local/` e `tests/` em `/data/state/cortex-desktop/plugin` (Write fora do brain barrado).
-- Rodar `pytest -q tests` completo e corrigir o que falhar, começando pelo teste acima.
-- `git add plugin/` e commit com o trailer exigido, sem push.
+
+- Instalar a pasta `computador-local/` no Cortex (passo de implantação, fora do repositório), com o plugin
+  desligado, e ligar só na máquina do Master.
+- Teste ponta a ponta com o app de verdade pareado, em Mac e Windows.

@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Cortex Desktop</title>
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <header class="topo">
+      <div class="marca">
+        <span class="ponto" id="ponto-estado" aria-hidden="true"></span>
+        <h1>Cortex Desktop</h1>
+        <span class="estado" id="estado">Carregando</span>
+      </div>
+      <div class="idiomas">
+        <button type="button" class="idioma" data-idioma="pt-BR">PT</button>
+        <button type="button" class="idioma" data-idioma="en">EN</button>
+      </div>
+    </header>
+
+    <main>
+      <section class="cartao">
+        <h2 data-t="pausaTitulo">Pausa</h2>
+        <p class="dica" data-t="pausaDica">Com o app pausado, o Cortex não executa nenhuma ação neste computador.</p>
+        <button type="button" id="pausa" class="botao destaque"></button>
+      </section>
+
+      <section class="cartao">
+        <h2 data-t="parearTitulo">Parear este computador</h2>
+        <p class="dica" data-t="parearDica">O endereço do servidor começa com wss://. O código de 8 caracteres aparece no dashboard do Cortex.</p>
+        <label class="campo">
+          <span data-t="servidor">Endereço do servidor</span>
+          <input type="url" id="servidor" placeholder="wss://cortex.exemplo.com/desktop/v1/ws" spellcheck="false" />
+        </label>
+        <label class="campo">
+          <span data-t="codigo">Código de pareamento</span>
+          <input type="text" id="codigo" placeholder="XXXX-XXXX" maxlength="9" autocomplete="off" spellcheck="false" />
+        </label>
+        <div class="linha">
+          <button type="button" id="conectar" class="botao" data-t="conectar">Salvar endereço</button>
+          <button type="button" id="parear" class="botao" data-t="parear">Parear</button>
+          <button type="button" id="desparear" class="botao perigo" data-t="desparear">Desparear</button>
+        </div>
+        <p class="aviso" id="aviso-pareamento" hidden></p>
+      </section>
+
+      <section class="cartao">
+        <h2 data-t="pastasTitulo">Pastas liberadas</h2>
+        <p class="dica" data-t="pastasDica">O Cortex só lê e grava dentro destas pastas. Tudo fora delas é negado.</p>
+        <ul class="lista" id="pastas"></ul>
+        <button type="button" id="adicionar-pasta" class="botao" data-t="adicionarPasta">Adicionar pasta</button>
+      </section>
+
+      <section class="cartao">
+        <h2 data-t="appsTitulo">Apps liberados</h2>
+        <p class="dica" data-t="appsDica">Só estes apps podem ser abertos e fechados pelo Cortex.</p>
+        <ul class="lista" id="apps"></ul>
+        <div class="linha">
+          <input type="text" id="novo-app" data-t="nomeDoApp" placeholder="Safari, Notas, Excel" spellcheck="false" />
+          <button type="button" id="adicionar-app" class="botao" data-t="adicionarApp">Adicionar app</button>
+        </div>
+      </section>
+
+      <section class="cartao">
+        <h2 data-t="registroTitulo">Registro local</h2>
+        <p class="dica" data-t="registroDica">Cada ação pedida pelo Cortex fica registrada aqui, no computador e no dashboard.</p>
+        <pre class="registro" id="registro"></pre>
+      </section>
+    </main>
+
+    <footer class="rodape">
+      <span id="dispositivo"></span>
+      <span id="versao"></span>
+    </footer>
+
+    <script src="app.js"></script>
+  </body>
+</html>

@@ -35,7 +35,10 @@
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
-      "icons/icon.png"
+      "icons/128x128@2x.png",
+      "icons/icon.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
     ],
     "shortDescription": "Liga este computador ao Cortex",
     "longDescription": "App de bandeja que pareia este computador ao Cortex OS para abrir e fechar apps e ler e gravar arquivos nas pastas liberadas."

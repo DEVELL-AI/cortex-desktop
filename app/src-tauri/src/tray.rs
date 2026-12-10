@@ -5,6 +5,7 @@
 //! a pausa mudam, por isso `rebuild`.
 
 use cortex_desktop_core::config::Language;
+use cortex_desktop_core::handlers::TerminalMode;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager};
@@ -17,8 +18,23 @@ pub const TRAY_ID: &str = "main";
 
 /// Rótulo do tooltip: nome do app e estado atual da conexão.
 fn tooltip(app: &AppHandle, idioma: Language) -> String {
-    let situacao = app.state::<AppState>().status_text(idioma);
-    format!("{}: {}", i18n::texts(idioma).app_name, situacao)
+    let estado = app.state::<AppState>();
+    let situacao = estado.status_text(idioma);
+    let base = format!("{}: {}", i18n::texts(idioma).app_name, situacao);
+    match terminal_warning(app, idioma) {
+        Some(aviso) => format!("{base} | {aviso}"),
+        None => base,
+    }
+}
+
+/// Aviso visível enquanto o terminal (controle total) está ligado.
+fn terminal_warning(app: &AppHandle, idioma: Language) -> Option<&'static str> {
+    let textos = i18n::texts(idioma);
+    match app.state::<AppState>().terminal_state() {
+        (false, _) => None,
+        (true, TerminalMode::Ask) => Some(textos.tray_terminal_ask),
+        (true, TerminalMode::Run) => Some(textos.tray_terminal_run),
+    }
 }
 
 /// Monta a bandeja com o idioma e o estado atuais.
@@ -91,6 +107,25 @@ fn menu_for(app: &AppHandle, idioma: Language) -> Result<Menu<tauri::Wry>, Strin
         .map_err(|e| e.to_string())?;
     let separador = PredefinedMenuItem::separator(app).map_err(|e| e.to_string())?;
 
+    // Com o terminal ligado, a primeira linha do menu avisa (item sem ação).
+    if let Some(aviso) = terminal_warning(app, idioma) {
+        let linha = MenuItem::with_id(app, "terminal_aviso", aviso, false, None::<&str>)
+            .map_err(|e| e.to_string())?;
+        let separador_aviso = PredefinedMenuItem::separator(app).map_err(|e| e.to_string())?;
+        return Menu::with_items(
+            app,
+            &[
+                &linha,
+                &separador_aviso,
+                &abrir,
+                &pausa,
+                &separador,
+                &registro,
+                &sair,
+            ],
+        )
+        .map_err(|e| e.to_string());
+    }
     Menu::with_items(app, &[&abrir, &pausa, &separador, &registro, &sair])
         .map_err(|e| e.to_string())
 }

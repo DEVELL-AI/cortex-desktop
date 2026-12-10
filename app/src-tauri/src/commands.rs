@@ -10,12 +10,13 @@ use std::time::Duration;
 
 use cortex_desktop_core::apps::{normalize_app_name, valid_app_name};
 use cortex_desktop_core::config::{validate_server_url, Language};
+use cortex_desktop_core::handlers::TerminalMode;
 use serde_json::Value;
 use tauri::{AppHandle, Manager, State};
 use tauri_plugin_autostart::ManagerExt;
 use tauri_plugin_dialog::DialogExt;
 
-use crate::confirm::ask;
+use crate::confirm::{ask, ask_titled};
 use crate::i18n;
 use crate::state::{self, AppState};
 
@@ -219,6 +220,78 @@ pub fn set_allow_all_apps(app: AppHandle, enabled: bool) -> Result<Value, String
     }
     estado.save_config()?;
     Ok(app.state::<AppState>().snapshot())
+}
+
+/// Liga ou desliga o terminal (controle total). LIGAR mostra um alerta forte
+/// numa janela do sistema e só vale com a confirmação explícita; a página não
+/// consegue ligar sozinha. Desligar volta a modalidade para "avisar antes".
+#[tauri::command]
+pub fn set_terminal_enabled(app: AppHandle, enabled: bool) -> Result<Value, String> {
+    let estado = app.state::<AppState>();
+    let (ligado, _) = estado.terminal_state();
+    if enabled && !ligado {
+        let textos = i18n::texts(estado.language());
+        let confirmado = ask_titled(
+            &app,
+            textos.terminal_enable_title,
+            textos.terminal_enable_text.to_string(),
+            textos,
+        );
+        if !confirmado {
+            return Ok(estado.snapshot());
+        }
+    }
+    {
+        let mut conf = estado.config.lock().unwrap_or_else(|p| p.into_inner());
+        conf.terminal_enabled = enabled;
+        if !enabled {
+            conf.terminal_mode = "ask".to_string();
+        }
+    }
+    estado.save_config()?;
+    estado.apply_terminal();
+    estado.note_warn(if enabled {
+        "terminal LIGADO pelo usuario (controle total)"
+    } else {
+        "terminal desligado pelo usuario"
+    });
+    let _ = crate::tray::rebuild(&app);
+    Ok(estado.snapshot())
+}
+
+/// Escolhe a modalidade do terminal: `ask` (avisar antes de cada comando) ou
+/// `run` (apenas executar). Escolher `run` mostra um segundo alerta.
+#[tauri::command]
+pub fn set_terminal_mode(app: AppHandle, mode: String) -> Result<Value, String> {
+    if mode != "ask" && mode != "run" {
+        return Err(format!("modalidade desconhecida: {mode}"));
+    }
+    let estado = app.state::<AppState>();
+    let (ligado, atual) = estado.terminal_state();
+    if !ligado {
+        return Err("terminal desligado".to_string());
+    }
+    if mode == "run" && atual != TerminalMode::Run {
+        let textos = i18n::texts(estado.language());
+        let confirmado = ask_titled(
+            &app,
+            textos.terminal_run_title,
+            textos.terminal_run_text.to_string(),
+            textos,
+        );
+        if !confirmado {
+            return Ok(estado.snapshot());
+        }
+    }
+    {
+        let mut conf = estado.config.lock().unwrap_or_else(|p| p.into_inner());
+        conf.terminal_mode = mode.clone();
+    }
+    estado.save_config()?;
+    estado.apply_terminal();
+    estado.note_warn(&format!("terminal: modalidade {mode}"));
+    let _ = crate::tray::rebuild(&app);
+    Ok(estado.snapshot())
 }
 
 /// Tira o app da lista liberada.

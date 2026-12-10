@@ -50,10 +50,15 @@ impl Confirmer for ShellConfirmer {
 /// Mostra a caixa e devolve a resposta. Fecha junto com o app, de propósito:
 /// o usuário sempre vê o que foi pedido antes de permitir.
 pub fn ask(app: &AppHandle, body: String, texts: &i18n::ShellTexts) -> bool {
+    ask_titled(app, texts.confirm_title, body, texts)
+}
+
+/// Como `ask`, com título próprio (alertas de ligar o terminal).
+pub fn ask_titled(app: &AppHandle, title: &str, body: String, texts: &i18n::ShellTexts) -> bool {
     let (tx, rx) = mpsc::channel::<bool>();
     app.dialog()
         .message(body)
-        .title(texts.confirm_title)
+        .title(title)
         .kind(MessageDialogKind::Warning)
         .buttons(MessageDialogButtons::OkCancelCustom(
             texts.confirm_accept.to_string(),

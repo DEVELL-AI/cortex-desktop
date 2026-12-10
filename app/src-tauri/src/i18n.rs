@@ -43,9 +43,19 @@ pub struct ShellTexts {
     pub confirm_open_url: &'static str,
     pub confirm_open_path: &'static str,
     pub confirm_browser_action: &'static str,
+    pub confirm_terminal_command: &'static str,
+    pub confirm_terminal_risky: &'static str,
+    pub confirm_delete_permanent: &'static str,
     pub confirm_requester: &'static str,
     pub confirm_accept: &'static str,
     pub confirm_refuse: &'static str,
+    // terminal (controle total)
+    pub tray_terminal_ask: &'static str,
+    pub tray_terminal_run: &'static str,
+    pub terminal_enable_title: &'static str,
+    pub terminal_enable_text: &'static str,
+    pub terminal_run_title: &'static str,
+    pub terminal_run_text: &'static str,
     // dispositivo
     pub forgot_title: &'static str,
     pub forgot_text: &'static str,
@@ -78,9 +88,18 @@ const PT_BR: ShellTexts = ShellTexts {
     confirm_open_url: "Abrir endereço no navegador",
     confirm_open_path: "Abrir arquivo ou pasta",
     confirm_browser_action: "Ação sensível no navegador (aba do grupo CORTEX)",
+    confirm_terminal_command: "Executar este comando no seu computador",
+    confirm_terminal_risky: "Comando de RISCO: a confirmação é obrigatória, mesmo em \"Apenas executar\"",
+    confirm_delete_permanent: "Apagar DEFINITIVAMENTE (sem passar pela lixeira)",
     confirm_requester: "Pedido de",
     confirm_accept: "Permitir",
     confirm_refuse: "Recusar",
+    tray_terminal_ask: "Terminal LIGADO: pergunta antes de cada comando",
+    tray_terminal_run: "Terminal LIGADO: executa sem perguntar",
+    terminal_enable_title: "Ligar o terminal (controle total)",
+    terminal_enable_text: "ATENÇÃO: controle total do computador.\n\nCom o terminal ligado, o assistente poderá executar qualquer comando como você neste computador: ler, alterar e apagar seus arquivos, instalar programas e usar a internet.\n\nPor padrão o app mostra cada comando e espera a sua aprovação. Uma lista fixa de comandos destrutivos (apagar o disco, formatar, desligar) fica sempre bloqueada.\n\nLigar o terminal?",
+    terminal_run_title: "Executar comandos sem perguntar",
+    terminal_run_text: "ATENÇÃO: modo \"Apenas executar\".\n\nO assistente passará a executar comandos SEM perguntar antes. Só ficam de fora a lista fixa de comandos bloqueados e os comandos de risco (sudo, curl | sh), que sempre perguntam.\n\nUm comando errado ou malicioso pode apagar ou vazar arquivos seus. Ativar mesmo assim?",
     forgot_title: "Esquecer este dispositivo",
     forgot_text: "O token guardado será apagado e será preciso parear de novo. Continuar?",
     err_tray: "não foi possível criar o ícone da bandeja",
@@ -111,9 +130,18 @@ const EN: ShellTexts = ShellTexts {
     confirm_open_url: "Open address in the browser",
     confirm_open_path: "Open file or folder",
     confirm_browser_action: "Sensitive action in the browser (CORTEX group tab)",
+    confirm_terminal_command: "Run this command on your computer",
+    confirm_terminal_risky: "RISKY command: confirmation is mandatory, even in \"Just run\"",
+    confirm_delete_permanent: "Delete PERMANENTLY (bypassing the trash)",
     confirm_requester: "Requested by",
     confirm_accept: "Allow",
     confirm_refuse: "Decline",
+    tray_terminal_ask: "Terminal ON: asks before every command",
+    tray_terminal_run: "Terminal ON: runs without asking",
+    terminal_enable_title: "Turn on the terminal (full control)",
+    terminal_enable_text: "WARNING: full control of this computer.\n\nWith the terminal on, the assistant will be able to run any command as you on this computer: read, change and delete your files, install programs and use the internet.\n\nBy default the app shows each command and waits for your approval. A fixed list of destructive commands (wipe the disk, format, shut down) is always blocked.\n\nTurn the terminal on?",
+    terminal_run_title: "Run commands without asking",
+    terminal_run_text: "WARNING: \"Just run\" mode.\n\nThe assistant will run commands WITHOUT asking first. Only the fixed list of blocked commands and risky commands (sudo, curl | sh), which always ask, stay out.\n\nA wrong or malicious command can delete or leak your files. Turn it on anyway?",
     forgot_title: "Forget this device",
     forgot_text: "The stored token will be deleted and you will need to pair again. Continue?",
     err_tray: "could not create the tray icon",
@@ -157,6 +185,9 @@ pub fn confirm_line(language: Language, action: ConfirmAction) -> &'static str {
         ConfirmAction::OpenUrl => t.confirm_open_url,
         ConfirmAction::OpenPath => t.confirm_open_path,
         ConfirmAction::BrowserAction => t.confirm_browser_action,
+        ConfirmAction::TerminalCommand => t.confirm_terminal_command,
+        ConfirmAction::TerminalRisky => t.confirm_terminal_risky,
+        ConfirmAction::DeletePermanent => t.confirm_delete_permanent,
     }
 }
 
@@ -208,6 +239,15 @@ mod tests {
             t.confirm_open_url,
             t.confirm_open_path,
             t.confirm_browser_action,
+            t.confirm_terminal_command,
+            t.confirm_terminal_risky,
+            t.confirm_delete_permanent,
+            t.tray_terminal_ask,
+            t.tray_terminal_run,
+            t.terminal_enable_title,
+            t.terminal_enable_text,
+            t.terminal_run_title,
+            t.terminal_run_text,
             t.confirm_requester,
             t.confirm_accept,
             t.confirm_refuse,
@@ -260,6 +300,9 @@ mod tests {
             ConfirmAction::OpenUrl,
             ConfirmAction::OpenPath,
             ConfirmAction::BrowserAction,
+            ConfirmAction::TerminalCommand,
+            ConfirmAction::TerminalRisky,
+            ConfirmAction::DeletePermanent,
         ] {
             for idioma in [Language::PtBr, Language::En] {
                 assert!(!confirm_line(idioma, acao).trim().is_empty());
@@ -282,6 +325,19 @@ mod tests {
     }
 
     #[test]
+    fn terminal_confirmation_shows_the_exact_command() {
+        let pedido = ConfirmRequest {
+            action: ConfirmAction::TerminalCommand,
+            target: "ls -la \"/tmp/a b\"".into(),
+            requester: Some("Cortex".into()),
+        };
+        for idioma in [Language::PtBr, Language::En] {
+            let corpo = confirm_body(idioma, &pedido);
+            assert!(corpo.contains("ls -la \"/tmp/a b\""));
+        }
+    }
+
+    #[test]
     fn confirm_body_without_requester_has_no_dangling_line() {
         let pedido = ConfirmRequest {
             action: ConfirmAction::OpenUrl,
@@ -294,7 +350,8 @@ mod tests {
 
     #[test]
     fn interface_texts_are_never_vietnamese() {
-        let vietnamita = ['ă', 'â', 'đ', 'ê', 'ô', 'ơ', 'ư', 'ạ', 'ế', 'ộ', 'ầ', 'ệ'];
+        // Só letras que não existem em português (â, ê e ô existem, então ficam de fora).
+        let vietnamita = ['ă', 'đ', 'ơ', 'ư', 'ạ', 'ế', 'ộ', 'ầ', 'ệ'];
         for idioma in [Language::PtBr, Language::En] {
             let mut textos: Vec<String> =
                 todas(texts(idioma)).iter().map(|s| s.to_string()).collect();

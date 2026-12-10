@@ -63,6 +63,8 @@ pub fn run() {
             commands::show_window,
             commands::regenerate_ext_code,
             commands::set_browser_bridge,
+            commands::set_terminal_enabled,
+            commands::set_terminal_mode,
         ])
         .build(tauri::generate_context!())
         .expect("falha ao iniciar o Cortex Desktop")

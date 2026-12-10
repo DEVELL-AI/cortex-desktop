@@ -15,7 +15,9 @@ use cortex_desktop_core::apps::AllowedApps;
 use cortex_desktop_core::browser_bridge::{self, BridgeServer, BrowserBridge};
 use cortex_desktop_core::client::{Client, ClientSettings, PairingReason, Status, StatusSink};
 use cortex_desktop_core::config::{AppConfig, Language};
-use cortex_desktop_core::handlers::{Dispatcher, DispatcherOptions};
+use cortex_desktop_core::handlers::{
+    Dispatcher, DispatcherOptions, TerminalMode, TerminalSettings,
+};
 use cortex_desktop_core::log::{Level, LocalLog};
 use cortex_desktop_core::pause::PauseState;
 use cortex_desktop_core::permissions::FolderPermissions;
@@ -160,8 +162,48 @@ impl AppState {
                 "code": self.bridge.code().expose(),
                 "error": ponte_erro,
             },
+            "terminal": {
+                "enabled": conf.terminal_enabled,
+                "mode": conf.terminal_mode,
+                "default_timeout_secs": conf.terminal_default_timeout_secs,
+                "max_timeout_secs": conf.terminal_max_timeout_secs,
+            },
             "log": self.tail_log(60),
         })
+    }
+
+    /// Terminal ligado e a modalidade (para o aviso da bandeja).
+    pub fn terminal_state(&self) -> (bool, TerminalMode) {
+        let conf = self.config.lock().unwrap_or_else(|p| p.into_inner());
+        (
+            conf.terminal_enabled,
+            TerminalMode::from_config(&conf.terminal_mode),
+        )
+    }
+
+    /// Passa a configuração do terminal (gravada) para o despachante.
+    pub fn apply_terminal(&self) {
+        let conf = self
+            .config
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone();
+        self.dispatcher.set_terminal(terminal_settings(&conf));
+    }
+
+    /// Linha de aviso no log local (nível Warn, sem segredo).
+    pub fn note_warn(&self, message: &str) {
+        let _ = self.log.append(Level::Warn, message);
+    }
+}
+
+/// Configuração do terminal a partir da config do app.
+pub fn terminal_settings(conf: &AppConfig) -> TerminalSettings {
+    TerminalSettings {
+        enabled: conf.terminal_enabled,
+        mode: TerminalMode::from_config(&conf.terminal_mode),
+        default_timeout_secs: conf.terminal_default_timeout_secs,
+        max_timeout_secs: conf.terminal_max_timeout_secs,
     }
 }
 
@@ -225,6 +267,9 @@ pub fn boot(app: &AppHandle) -> Result<AppState, String> {
         log.clone(),
         DispatcherOptions::default(),
     ));
+
+    // Terminal: desligado por padrão; só liga se o usuário ligou antes.
+    dispatcher.set_terminal(terminal_settings(&conf));
 
     // Ponte com a extensão do navegador: o código fica em arquivo próprio.
     let ext_code_path = base.join("ext-code");

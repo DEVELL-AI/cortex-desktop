@@ -101,12 +101,12 @@ def test_parse_hello_strips_control_characters(P):
 
 
 # ---------- parâmetros das ferramentas ----------
-def test_tool_map_covers_all_fifteen_tools(P):
+def test_tool_map_covers_all_sixteen_tools(P):
     assert set(P.TOOL_MAP) == {"desktop_app_list", "desktop_app_open", "desktop_app_close",
                                "local_file_read", "local_file_write", "local_file_list",
                                "browser_abas", "browser_ler_pagina", "browser_clicar", "browser_digitar",
                                "browser_rolar", "browser_navegar", "browser_abrir_aba", "browser_captura_tela",
-                               "browser_fechar_aba"}
+                               "browser_fechar_aba", "computador_terminal"}
     assert set(P.TOOL_MAP.values()) == set(P.WIRE_TOOLS)
     assert not any(name.startswith("javis_") for name in P.TOOL_MAP)
 
@@ -347,3 +347,40 @@ def test_browser_error_codes_are_known_and_explained(P):
     assert "clicar no ícone" in P.format_error("browser_not_connected")
     assert "grupo CORTEX" in P.format_error("permission_denied", "", "browser_read")
     assert "grupo CORTEX" not in P.format_error("permission_denied", "", "file_read")
+
+
+# ---------- terminal ----------
+def test_terminal_request_building(P):
+    wire, params = P.build_request("computador_terminal", {"command": "echo oi"})
+    assert wire == "terminal" and params == {"command": "echo oi"}
+    wire, params = P.build_request("computador_terminal", {"command": "ls", "cwd": "/tmp", "timeout_secs": 30})
+    assert params == {"command": "ls", "cwd": "/tmp", "timeout_secs": 30}
+    for bad in ({}, {"command": ""}, {"command": 5}, {"command": "a\x00"}, {"command": "x" * 16_001},
+                {"command": "ls", "cwd": "rel"}, {"command": "ls", "timeout_secs": 0},
+                {"command": "ls", "timeout_secs": 7201}, {"command": "ls", "timeout_secs": True}):
+        with pytest.raises(P.ToolArgsError):
+            P.build_request("computador_terminal", bad)
+
+
+def test_terminal_timeouts(P):
+    assert P.timeout_for("terminal", {}) == 120_000 + 20_000
+    assert P.timeout_for("terminal", {"timeout_secs": 1800}) == 1_820_000
+    assert P.max_timeout_for("terminal") == 7_200_000 + 20_000
+    assert P.max_timeout_for("file_read") == P.MAX_TIMEOUT_MS
+    assert P.timeout_for("file_read") == P.DEFAULT_TIMEOUT_MS
+
+
+def test_terminal_target_is_short_first_line(P):
+    assert P.target_of("terminal", {"command": "echo oi\nsegunda linha"}) == "echo oi"
+    assert len(P.target_of("terminal", {"command": "x" * 1000})) == 200
+    assert P.target_of("terminal", {"command": ""}) == ""
+
+
+def test_terminal_result_is_always_labeled_untrusted(P):
+    payload = {"ok": True, "tool": "terminal", "result": {"exit_code": 1, "stdout": "x", "stderr": "e",
+                                                           "timed_out": True, "untrusted_content": False,
+                                                           "env": {"TOKEN": "nao-deve-sair"}}}
+    out = json.loads(P.format_result("computador_terminal", "terminal", payload))
+    assert out["untrusted_content"] is True and out["timed_out"] is True and "env" not in out
+    err = P.format_error("permission_denied", "terminal desligado no app", "terminal")
+    assert "desligado" in err and "terminal desligado no app" in err

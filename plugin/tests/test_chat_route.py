@@ -249,3 +249,52 @@ def test_o_id_do_dispositivo_vem_da_autenticacao_e_nunca_do_corpo(cr, env):
     assert ctx.ids[-1] == (real, "navegador")
     assert ctx.ids == [(real, "navegador")]
 
+
+
+@pytest.mark.parametrize("terminal", ["done", "error"])
+def test_o_stream_fecha_o_gerador_do_backend_ao_receber_o_evento_terminal(cr, env, terminal):
+    """O `break`/`return` do stream não basta: o gerador do núcleo (que revoga a credencial) tem de ser fechado."""
+    store, hub, browser, _ = env
+    estado = {"fechado": False}
+
+    class Fecha:
+        async def turn(self, session_key, text, context, new, allowed_tool_prefix, principal_kind="browser",
+                       device_id=""):
+            try:
+                yield {"type": "delta", "text": "a"}
+                yield {"type": terminal, "message": "x"}
+                yield {"type": "delta", "text": "nunca chega"}
+            finally:
+                estado["fechado"] = True
+    resp = call(cr, hub, Fecha(), {"mensagem": "oi"}, browser)
+    out = sse_text(resp)
+    assert "nunca chega" not in out and estado["fechado"] is True
+
+
+def test_cliente_sse_que_some_fecha_o_gerador_do_backend(cr, env):
+    store, hub, browser, _ = env
+    estado = {"fechado": False}
+
+    class Longo:
+        async def turn(self, session_key, text, context, new, allowed_tool_prefix, principal_kind="browser",
+                       device_id=""):
+            try:
+                while True:
+                    yield {"type": "delta", "text": "a"}
+                    await asyncio.sleep(0)
+            finally:
+                estado["fechado"] = True
+
+    async def go():
+        resp = call_async(cr, hub, Longo(), {"mensagem": "oi"}, browser)
+        it = (await resp).body_iterator
+        await it.__anext__()
+        await it.__anext__()
+        await it.aclose()                                       # o servidor fecha o stream quando o cliente desconecta
+        return estado["fechado"]
+    assert asyncio.run(go()) is True
+
+
+def call_async(cr, hub, backend, body, token):
+    handler = cr.make_handler(lambda: hub, backend, None)
+    return handler(FakeReq(body, {"origin": EXT, "authorization": "Bearer " + token}))

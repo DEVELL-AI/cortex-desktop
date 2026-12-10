@@ -60,6 +60,23 @@ class ChatBackend:
         yield {}
 
 
+class _closing:
+    """`contextlib.aclosing` tolerante: fecha o gerador na hora (revoga credencial e para a engine do núcleo) mesmo
+    quando o laço sai cedo (`break`/`return`) ou o cliente SSE some. Iterador sem `aclose` passa direto."""
+
+    def __init__(self, it):
+        self.it = it
+
+    async def __aenter__(self):
+        return self.it
+
+    async def __aexit__(self, *exc):
+        close = getattr(self.it, "aclose", None)
+        if close is not None:
+            await close()
+        return False
+
+
 class ScopedBackend(ChatBackend):
     """Adaptador para o turno escopado do núcleo (`ctx.run_scoped_chat`). Não decide nada de segurança: repassa."""
 
@@ -68,9 +85,10 @@ class ScopedBackend(ChatBackend):
 
     async def turn(self, session_key, text, context, new, allowed_tool_prefix, principal_kind=DEVICE_KIND,
                    device_id=""):
-        async for ev in self.ctx.run_scoped_chat(session_key, text, new=new, principal_kind=principal_kind,
-                                                 device_id=device_id, conversation=SESSION_KEY):
-            yield ev
+        async with _closing(self.ctx.run_scoped_chat(session_key, text, new=new, principal_kind=principal_kind,
+                                                     device_id=device_id, conversation=SESSION_KEY)) as it:
+            async for ev in it:
+                yield ev
 
 
 class RateLimiter:
@@ -217,20 +235,21 @@ def make_handler(get_hub: Callable[[], Any], backend: Optional[ChatBackend] = No
         async def stream():
             try:
                 yield _sse("inicio", {})
-                async for ev in backend.turn(SESSION_KEY, format_message(text.strip(), context), context, new,
-                                             ALLOWED_TOOL_PREFIX, DEVICE_KIND, device_id):
-                    kind = ev.get("type") if isinstance(ev, dict) else None
-                    if kind == "delta":
-                        yield _sse("delta", {"texto": str(ev.get("text") or "")[:MAX_EVENT_TEXT]})
-                    elif kind == "tool":
-                        name = str(ev.get("name") or "")[:40]
-                        if name.startswith(ALLOWED_TOOL_PREFIX):
-                            yield _sse("ferramenta", {"nome": name})
-                    elif kind == "error":
-                        yield _sse("erro", {"mensagem": str(ev.get("message") or "O Cortex não conseguiu responder.")[:300]})
-                        return
-                    elif kind == "done":
-                        break
+                async with _closing(backend.turn(SESSION_KEY, format_message(text.strip(), context), context, new,
+                                                 ALLOWED_TOOL_PREFIX, DEVICE_KIND, device_id)) as turno:
+                    async for ev in turno:
+                        kind = ev.get("type") if isinstance(ev, dict) else None
+                        if kind == "delta":
+                            yield _sse("delta", {"texto": str(ev.get("text") or "")[:MAX_EVENT_TEXT]})
+                        elif kind == "tool":
+                            name = str(ev.get("name") or "")[:40]
+                            if name.startswith(ALLOWED_TOOL_PREFIX):
+                                yield _sse("ferramenta", {"nome": name})
+                        elif kind == "error":
+                            yield _sse("erro", {"mensagem": str(ev.get("message") or "O Cortex não conseguiu responder.")[:300]})
+                            return
+                        elif kind == "done":
+                            break
                 yield _sse("fim", {})
             except Exception as e:  # noqa: BLE001 - o stream já começou: erro vira evento, sem detalhe interno
                 print(f"[computador-local] chat falhou: {type(e).__name__}", file=sys.stderr)

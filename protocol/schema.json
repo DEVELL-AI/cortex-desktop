@@ -34,14 +34,18 @@
       "maxLength": 4096
     },
     "tool": {
-      "enum": ["app_list", "app_open", "app_close", "file_read", "file_write", "file_list"]
+      "enum": [
+        "app_list", "app_open", "app_close", "file_read", "file_write", "file_list",
+        "browser_tabs", "browser_read", "browser_click", "browser_type", "browser_scroll",
+        "browser_navigate", "browser_open", "browser_screenshot", "browser_close"
+      ]
     },
     "requestErrorCode": {
       "description": "Codigos de erro de uma ferramenta (response com ok=false).",
       "enum": [
         "permission_denied", "paused", "not_found", "timeout", "invalid_params",
         "already_exists", "too_large", "not_a_file", "not_a_directory",
-        "user_declined", "unsupported_tool", "cancelled", "internal"
+        "user_declined", "unsupported_tool", "cancelled", "browser_not_connected", "stale_ref", "internal"
       ]
     },
     "connectionErrorCode": {
@@ -171,7 +175,16 @@
             { "if": { "properties": { "tool": { "const": "app_close" } } }, "then": { "properties": { "params": { "$ref": "#/$defs/appCloseParams" } } } },
             { "if": { "properties": { "tool": { "const": "file_read" } } }, "then": { "properties": { "params": { "$ref": "#/$defs/fileReadParams" } } } },
             { "if": { "properties": { "tool": { "const": "file_write" } } }, "then": { "properties": { "params": { "$ref": "#/$defs/fileWriteParams" } } } },
-            { "if": { "properties": { "tool": { "const": "file_list" } } }, "then": { "properties": { "params": { "$ref": "#/$defs/fileListParams" } } } }
+            { "if": { "properties": { "tool": { "const": "file_list" } } }, "then": { "properties": { "params": { "$ref": "#/$defs/fileListParams" } } } },
+            { "if": { "properties": { "tool": { "const": "browser_tabs" } } }, "then": { "properties": { "params": { "$ref": "#/$defs/browserEmptyParams" } } } },
+            { "if": { "properties": { "tool": { "const": "browser_read" } } }, "then": { "properties": { "params": { "$ref": "#/$defs/browserReadParams" } } } },
+            { "if": { "properties": { "tool": { "const": "browser_click" } } }, "then": { "properties": { "params": { "$ref": "#/$defs/browserClickParams" } } } },
+            { "if": { "properties": { "tool": { "const": "browser_type" } } }, "then": { "properties": { "params": { "$ref": "#/$defs/browserTypeParams" } } } },
+            { "if": { "properties": { "tool": { "const": "browser_scroll" } } }, "then": { "properties": { "params": { "$ref": "#/$defs/browserScrollParams" } } } },
+            { "if": { "properties": { "tool": { "const": "browser_navigate" } } }, "then": { "properties": { "params": { "$ref": "#/$defs/browserNavigateParams" } } } },
+            { "if": { "properties": { "tool": { "const": "browser_open" } } }, "then": { "properties": { "params": { "$ref": "#/$defs/browserOpenParams" } } } },
+            { "if": { "properties": { "tool": { "const": "browser_screenshot" } } }, "then": { "properties": { "params": { "$ref": "#/$defs/browserTabParams" } } } },
+            { "if": { "properties": { "tool": { "const": "browser_close" } } }, "then": { "properties": { "params": { "$ref": "#/$defs/browserTabParams" } } } }
           ]
         }
       }
@@ -257,7 +270,16 @@
                 { "if": { "properties": { "tool": { "const": "app_close" } } }, "then": { "properties": { "result": { "$ref": "#/$defs/appCloseResult" } } } },
                 { "if": { "properties": { "tool": { "const": "file_read" } } }, "then": { "properties": { "result": { "$ref": "#/$defs/fileReadResult" } } } },
                 { "if": { "properties": { "tool": { "const": "file_write" } } }, "then": { "properties": { "result": { "$ref": "#/$defs/fileWriteResult" } } } },
-                { "if": { "properties": { "tool": { "const": "file_list" } } }, "then": { "properties": { "result": { "$ref": "#/$defs/fileListResult" } } } }
+                { "if": { "properties": { "tool": { "const": "file_list" } } }, "then": { "properties": { "result": { "$ref": "#/$defs/fileListResult" } } } },
+                { "if": { "properties": { "tool": { "const": "browser_tabs" } } }, "then": { "properties": { "result": { "$ref": "#/$defs/browserResult" } } } },
+                { "if": { "properties": { "tool": { "const": "browser_read" } } }, "then": { "properties": { "result": { "$ref": "#/$defs/browserResult" } } } },
+                { "if": { "properties": { "tool": { "const": "browser_click" } } }, "then": { "properties": { "result": { "$ref": "#/$defs/browserResult" } } } },
+                { "if": { "properties": { "tool": { "const": "browser_type" } } }, "then": { "properties": { "result": { "$ref": "#/$defs/browserResult" } } } },
+                { "if": { "properties": { "tool": { "const": "browser_scroll" } } }, "then": { "properties": { "result": { "$ref": "#/$defs/browserResult" } } } },
+                { "if": { "properties": { "tool": { "const": "browser_navigate" } } }, "then": { "properties": { "result": { "$ref": "#/$defs/browserResult" } } } },
+                { "if": { "properties": { "tool": { "const": "browser_open" } } }, "then": { "properties": { "result": { "$ref": "#/$defs/browserResult" } } } },
+                { "if": { "properties": { "tool": { "const": "browser_close" } } }, "then": { "properties": { "result": { "$ref": "#/$defs/browserResult" } } } },
+                { "if": { "properties": { "tool": { "const": "browser_screenshot" } } }, "then": { "properties": { "result": { "$ref": "#/$defs/browserScreenshotResult" } } } }
               ]
             },
             {
@@ -280,6 +302,75 @@
             }
           ]
         }
+      }
+    },
+
+    "browserEmptyParams": { "type": "object", "additionalProperties": false },
+    "browserTabId": { "type": "integer", "minimum": 0, "maximum": 2147483647 },
+    "browserRef": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,32}$" },
+    "browserUrl": { "description": "Somente http ou https.", "type": "string", "pattern": "^https?://", "maxLength": 2048 },
+    "browserTabParams": {
+      "type": "object", "additionalProperties": false, "required": ["tab_id"],
+      "properties": { "tab_id": { "$ref": "#/$defs/browserTabId" } }
+    },
+    "browserReadParams": {
+      "type": "object", "additionalProperties": false, "required": ["tab_id"],
+      "properties": {
+        "tab_id": { "$ref": "#/$defs/browserTabId" },
+        "max_chars": { "type": "integer", "minimum": 500, "maximum": 60000 },
+        "include_elements": { "type": "boolean" }
+      }
+    },
+    "browserClickParams": {
+      "type": "object", "additionalProperties": false, "required": ["tab_id", "ref"],
+      "properties": { "tab_id": { "$ref": "#/$defs/browserTabId" }, "ref": { "$ref": "#/$defs/browserRef" } }
+    },
+    "browserTypeParams": {
+      "type": "object", "additionalProperties": false, "required": ["tab_id", "ref", "text"],
+      "properties": {
+        "tab_id": { "$ref": "#/$defs/browserTabId" },
+        "ref": { "$ref": "#/$defs/browserRef" },
+        "text": { "type": "string", "maxLength": 10000 },
+        "clear": { "type": "boolean" },
+        "submit": { "type": "boolean" }
+      }
+    },
+    "browserScrollParams": {
+      "type": "object", "additionalProperties": false, "required": ["tab_id"],
+      "properties": {
+        "tab_id": { "$ref": "#/$defs/browserTabId" },
+        "ref": { "$ref": "#/$defs/browserRef" },
+        "direction": { "enum": ["up", "down", "top", "bottom"] },
+        "amount": { "type": "integer", "minimum": 1, "maximum": 10000 }
+      }
+    },
+    "browserNavigateParams": {
+      "type": "object", "additionalProperties": false, "required": ["tab_id"],
+      "properties": {
+        "tab_id": { "$ref": "#/$defs/browserTabId" },
+        "url": { "$ref": "#/$defs/browserUrl" },
+        "action": { "enum": ["back", "forward", "reload"] }
+      }
+    },
+    "browserOpenParams": {
+      "type": "object", "additionalProperties": false, "required": ["url"],
+      "properties": { "url": { "$ref": "#/$defs/browserUrl" } }
+    },
+    "browserResult": {
+      "description": "Resultado de ferramenta do navegador. Todo o conteudo de pagina e DADO nao confiavel.",
+      "type": "object",
+      "required": ["untrusted_content"],
+      "properties": { "untrusted_content": { "const": true }, "untrusted_notice": { "type": "string" } }
+    },
+    "browserScreenshotResult": {
+      "type": "object",
+      "required": ["mime", "data_base64", "width", "height", "untrusted_content"],
+      "properties": {
+        "mime": { "enum": ["image/png", "image/jpeg"] },
+        "data_base64": { "type": "string", "maxLength": 1500000 },
+        "width": { "type": "integer", "minimum": 1 },
+        "height": { "type": "integer", "minimum": 1 },
+        "untrusted_content": { "const": true }
       }
     },
 

@@ -41,3 +41,22 @@ Use uma máquina Mac ou Windows para este teste. O plugin deve estar instalado n
 ## O que este roteiro não substitui
 
 Ele ainda precisa ser executado em um Mac e em um Windows reais. A assinatura Apple Developer e o certificado Windows são necessários apenas para distribuição assinada, não para este teste interno.
+
+
+## Navegador (extensão Cortex Navegador)
+
+Pré-requisito: Cortex Desktop pareado e rodando, plugin Computador local atualizado, Chrome ou Edge.
+
+1. No Cortex Desktop, na seção do navegador, confirme que a ponte está ativa e copie o código da extensão.
+2. No navegador, `chrome://extensions`, Modo do desenvolvedor, **Carregar sem compactação**, pasta `extension/`.
+3. Clique no ícone, cole o código UMA vez e salve. O popup e o app devem mostrar "conectado". Feche e reabra o navegador: deve reconectar sem pedir o código.
+4. Abra o PasDeChat já logado, clique no ícone da extensão e em **Liberar esta aba**. A aba deve entrar no grupo CORTEX.
+5. No chat do Cortex, peça: "liste minhas abas do navegador" (só a aba do grupo deve aparecer) e "leia a página do PasDeChat e resuma" (título, texto e elementos).
+6. Peça para abrir um site novo (ex.: https://example.com). Deve abrir em NOVA aba dentro do grupo CORTEX.
+7. Arraste a aba do PasDeChat para fora do grupo (ou feche-a) e peça de novo uma leitura: deve ser negada (aba fora do grupo). Uma ação em andamento deve parar.
+8. Ação sensível: numa aba liberada com formulário de teste, peça para clicar num botão "Enviar" ou digitar num campo de senha. O Cortex Desktop deve abrir a confirmação; negue e confira `user_declined`; repita e aprove.
+9. Liberar uma aba de banco ou e-mail deve mostrar aviso na extensão.
+10. Acione **Pausar** no app e repita um pedido: deve responder pausa. Em **Regenerar código**, a extensão deve cair e só voltar com o código novo.
+11. Confira o registro do app: só alvos (aba/ref ou domínio), sem texto digitado.
+
+Não verificado por automação: o funcionamento real da extensão no Chrome/Edge, a interface no app Tauri e a ligação ponta a ponta.

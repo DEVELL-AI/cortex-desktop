@@ -46,7 +46,7 @@ Sem assinatura de código por enquanto (versão interna). Instalador em `app/tar
 
 ## Segurança em uma linha
 
-O app só abre conexão **de saída** (wss) para o Cortex: nenhuma porta aberta no computador. Pastas e apps
+O app abre conexão **de saída** (wss) para o Cortex. A única porta aberta é a da extensão do navegador, só em 127.0.0.1 (aceita apenas origem `chrome-extension://` com o código da extensão). Pastas e apps
 liberados são lista fechada, tudo fora dela é negado; ações sensíveis pedem confirmação na tela; o token
 vive no Keychain (Mac) ou no Gerenciador de Credenciais (Windows), nunca em arquivo de configuração.
 

@@ -150,3 +150,11 @@ documentado aqui, `git push`/`gh release` no arquivo e caractere vietnamita ou
 travessao longo nos dois arquivos. O `try_validate.py` roda o validador no
 arquivo real e em 12 copias com defeito, e exige que todas as 12 sejam
 reprovadas.
+
+## Extensão do navegador
+
+A pasta `extension/` não tem build: é carregada direto em Chrome/Edge (`chrome://extensions`, Modo do desenvolvedor, "Carregar sem compactação"). A lógica pura é testada com Node 18+, sem dependências:
+
+```
+node --test extension/test/logic.test.js
+```

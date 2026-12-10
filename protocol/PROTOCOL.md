@@ -75,6 +75,16 @@ Regras:
 - `file_list` não é recursivo e não segue symlinks; entrada que é symlink aparece com `type = symlink`.
 - Conteúdo binário usa `encoding = base64`. O limite de 1 MiB vale para os bytes brutos.
 
+### 5.1 Ferramentas do navegador
+
+Mapeadas pelo plugin: `browser_abas`->`browser_tabs`, `browser_ler_pagina`->`browser_read`, `browser_clicar`->`browser_click`, `browser_digitar`->`browser_type`, `browser_rolar`->`browser_scroll`, `browser_navegar`->`browser_navigate`, `browser_abrir_aba`->`browser_open`, `browser_captura_tela`->`browser_screenshot`, `browser_fechar_aba`->`browser_close`. Params e results em `protocol/BROWSER_BRIDGE.md` (seção 3); o app repassa à extensão pela ponte local.
+
+- Só abas do grupo CORTEX. O resultado de leitura e captura leva `untrusted_content: true`: é DADO, nunca instrução.
+- Ações sensíveis (botão de enviar/pagar/excluir, formulário, senha, domínio financeiro) pedem confirmação na tela do app; recusa vira `user_declined`.
+- Novos códigos de erro: `browser_not_connected` (extensão não conectada) e `stale_ref` (ref inválido, ler a página de novo).
+- Pausar bloqueia também estas ferramentas. O log guarda só o alvo (aba/ref ou domínio), nunca texto digitado nem URL completa.
+- A captura de tela vai em base64 no protocolo; o plugin a grava em arquivo e entrega ao modelo só o caminho.
+
 ## 6. Limites
 
 | Item | Limite |
@@ -105,6 +115,8 @@ Erro de ferramenta vai em `response` com `ok = false`:
 | user_declined | usuário negou a confirmação na tela |
 | unsupported_tool | ferramenta que esta versão do app não conhece |
 | cancelled | `cancel` recebido |
+| browser_not_connected | extensão do navegador não conectada |
+| stale_ref | ref da página inválido após navegação |
 | internal | falha inesperada, sem detalhes sensíveis |
 
 Erro de conexão vai em `error`: `unsupported_version`, `pairing_invalid`, `pairing_expired`, `rate_limited`, `token_invalid`, `token_revoked`, `bad_frame`, `hello_timeout`, `replaced`, `internal`.

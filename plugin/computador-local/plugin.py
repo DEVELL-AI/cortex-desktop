@@ -335,8 +335,8 @@ async function registro(){try{const r=await(await fetch(base+'log')).json();cons
  if(!es.length){box.appendChild(el('div','','Nenhuma ação registrada ainda.'));return}
  for(const e of es){const row=el('div',e.outcome==='ok'?'':'no',[quando(e.at),e.source==='extension'?'extensão':(e.source==='server'?'servidor':'app'),e.tool,e.target,e.requester,e.outcome==='ok'?'ok':('erro'+(e.error_code?' '+e.error_code:''))].filter(Boolean).join(' · '));box.appendChild(row)}
  }catch(e){}}
-document.getElementById('end').textContent='wss://'+location.host+'/desktop';
-document.getElementById('base').textContent=location.origin;
+document.getElementById('end').textContent='wss://'+location.host+'__PREFIXO__/desktop';
+document.getElementById('base').textContent=location.origin+'__PREFIXO__';
 let t=null;
 const NOMES={desktop:'App Cortex Desktop',browser:'Navegador (extensão direta)'};
 function fmt(c){return c&&c.length===8?c.slice(0,4)+'-'+c.slice(4):c}
@@ -375,7 +375,11 @@ status();registro();setInterval(status,5000);setInterval(registro,10000);
 
 
 def _route_painel(request, ctx):
-    return _PAINEL_HTML
+    # Atras do portal o app chega por um prefixo (ex.: /_dispositivo/u1).
+    prefixo = os.environ.get("CORTEX_DESKTOP_PUBLIC_PATH", "").strip().rstrip("/")
+    if prefixo and not prefixo.startswith("/"):
+        prefixo = "/" + prefixo
+    return _PAINEL_HTML.replace("__PREFIXO__", prefixo)
 
 
 def _route_pair(request, ctx):

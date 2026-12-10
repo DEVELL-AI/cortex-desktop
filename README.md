@@ -13,7 +13,7 @@ app/                 app Tauri (Rust + interface web)
   core/              núcleo sem Tauri: permissões, pausa, log, cofre, protocolo, comandos, cliente WebSocket
   src-tauri/         casca Tauri: bandeja, janela, cofre do sistema, confirmação na tela
   ui/                interface (HTML/CSS/JS puro), pt-BR e inglês
-plugin/computador-local/   plugin do Cortex: servidor do protocolo, pareamento e ferramentas javis_app_*/local_file_*
+plugin/computador-local/   plugin do Cortex: servidor do protocolo, pareamento e ferramentas desktop_app_*/local_file_*
 plugin/tests/              testes do plugin (pytest, WebSocket real em 127.0.0.1)
 protocol/                  PROTOCOL.md e schema.json do protocolo v1
 reports/                   relatórios de entrega

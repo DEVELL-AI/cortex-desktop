@@ -1,6 +1,6 @@
 # Cortex Desktop: entrega da fase 1
 
-Data da rodada: 2026-12-09
+Data da rodada: 2026-12-10
 
 Responsável: Líder Desktop
 
@@ -8,36 +8,36 @@ Repositório: `/data/state/cortex-desktop`
 
 ## Resultado
 
-O núcleo e o plugin estão verdes e a sonda de protocolo passou pelos seis caminhos de ferramenta, pausa e retomada. O app Tauri está revisado e formatado, mas o build completo não pode ser provado nesta máquina porque faltam as bibliotecas de sistema GTK/WebKit.
+O plugin está verde nesta rodada e a sonda de protocolo registrada continua cobrindo pareamento, ferramentas, pausa e retomada. O núcleo Rust tem uma última execução verde registrada no commit de testes, mas não pôde ser reexecutado agora porque o binário `cargo` não está disponível nesta máquina. O app Tauri está revisado e formatado, mas o build completo continua não provado porque esta máquina não tem o toolchain Rust nem as bibliotecas GTK/WebKit.
 
 ## Testes reproduzidos
 
-Comando do núcleo, executado dentro de `app/`:
+Última execução verde registrada do núcleo, executada dentro de `app/`:
 
 ```sh
 CC=/tmp/zcc AR=/tmp/zcc CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=/tmp/zcc RUSTFLAGS='--cfg getrandom_backend="linux_raw"' PATH=$HOME/.cargo/bin:$PATH cargo test -p cortex-desktop-core
 ```
 
-Resultado real: **255 passed, 0 failed, 0 ignored**, distribuídos em 166 testes unitários, 12, 8, 9, 13, 16, 19 e 12 testes de integração, mais 0 doc-tests. A rodada anterior registrada tinha 134 aprovados; não houve regressão.
+Resultado registrado no commit `d6d24be`: **255 passed, 0 failed, 0 ignored**, mais 0 doc-tests. Não foi possível chamar esse comando nesta rodada: `cargo` não foi encontrado no `PATH`, e os wrappers temporários `/tmp/zcc` e `/tmp/zar` também não existem mais. Portanto, 255 é histórico, não um número novo desta rodada.
 
-Comando do plugin, executado dentro de `plugin/`:
+Comando do plugin, executado agora dentro de `plugin/`:
 
 ```sh
 python3 -m pytest -q tests
 ```
 
-Resultado real: **132 passed**, 0 falhas. Há apenas o aviso de depreciação do `pytest-asyncio` sobre `asyncio_default_fixture_loop_scope`.
+Resultado real desta rodada: **232 passed, 0 failed**, em 9,17 s. Há apenas o aviso de depreciação do `pytest-asyncio` sobre `asyncio_default_fixture_loop_scope`.
 
 ## Sonda de ponta a ponta
 
-Script ampliado: `/brains/Brain Default/reports/probe-e2e-2026-12-09.py`.
+Script reproduzível no repositório: `scripts/probe-e2e.py`.
 
-Resultado real desta rodada:
+Resultado real desta rodada da sonda atualizada:
 
 - pareamento pela rota `pair` e `welcome` com token;
-- `javis_app_list` -> `app_list` -> texto JSON;
-- `javis_app_open` -> `app_open` -> `[done]`;
-- `javis_app_close` -> `app_close` -> `[done]`;
+- `desktop_app_list` -> `app_list` -> texto JSON;
+- `desktop_app_open` -> `app_open` -> `[done]`;
+- `desktop_app_close` -> `app_close` -> `[done]`;
 - `local_file_read` -> `file_read` -> texto JSON com conteúdo marcado como dado;
 - `local_file_write` -> `file_write` -> texto JSON com bytes gravados;
 - `local_file_list` -> `file_list` -> texto JSON com entradas;
@@ -45,11 +45,12 @@ Resultado real desta rodada:
 - retomada pelo evento `pause_changed`: request voltou a ser enviado e respondido;
 - rota `log`: **8 entradas** ao final do cenário.
 
-O cenário usa o mesmo carregamento do plugin e o mesmo WebSocket real local usado pelos testes. Ainda não é o app Tauri compilado falando com um Cortex em execução.
+O cenário usa o mesmo carregamento do plugin e o mesmo WebSocket real local usado pelos testes. Ainda não é o app Tauri compilado falando com um Cortex em execução. A sonda histórica fora do repositório estava obsoleta nos metadados HTTP e nos nomes antigos de ferramenta; a sonda versionada foi corrigida para a API atual.
 
 ## Revisão Tauri 2 e formatação
 
-`PATH=$HOME/.cargo/bin:$PATH cargo fmt --check` passou.
+Última revisão registrada: `PATH=$HOME/.cargo/bin:$PATH cargo fmt --check` passou antes desta máquina perder o
+toolchain Rust. Não foi reexecutada nesta rodada.
 
 A revisão estática conferiu:
 
@@ -72,6 +73,7 @@ Ele para no build script de `glib-sys v0.22.11` e `gobject-sys v0.22.9`, porque 
 ## Não provado nesta máquina
 
 - `app/src-tauri` compilado e aberto com o runtime Tauri;
+- `cargo test -p cortex-desktop-core` reexecutado nesta rodada, pois `cargo` não está instalado/disponível;
 - build nativo em Mac com Xcode;
 - build nativo em Windows com Visual Studio Build Tools e WebView2;
 - pareamento manual do binário Tauri com um Cortex real;
@@ -80,7 +82,7 @@ Ele para no build script de `glib-sys v0.22.11` e `gobject-sys v0.22.9`, porque 
 ## Pendências que dependem do Master
 
 1. Executar o roteiro [teste-do-master.md](teste-do-master.md) em um Mac ou Windows e abrir o túnel necessário até o Cortex.
-2. Autorizar a ativação do plugin **Computador local** no Cortex.
+2. Autorizar o acesso do plugin **Computador local** no Cortex de produção, se ele ainda não estiver habilitado nesse ambiente.
 3. Providenciar conta Apple Developer paga e certificado Windows quando a entrega precisar de assinatura e notarização.
 
 O caminho manual curto, incluindo compilação, rota `pair`, pareamento, permissões, seis chamadas, log e desfazimento, está em [reports/teste-do-master.md](teste-do-master.md).

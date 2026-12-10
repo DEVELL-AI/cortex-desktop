@@ -90,9 +90,9 @@ def pair_route(ctx):
 
 
 # ---------- manifesto ----------
-def test_manifest_is_disabled_with_full_floor_and_matches_registered_tools(ctx):
+def test_manifest_is_enabled_with_full_floor_and_matches_registered_tools(ctx):
     text = (PLUGIN_DIR / "plugin.yaml").read_text(encoding="utf-8")
-    assert re.search(r"^enabled: false\s*$", text, re.M)
+    assert re.search(r"^enabled: true\s*$", text, re.M)
     assert re.search(r"^min_mode: full\s*$", text, re.M)
     assert re.search(r"^slug: computador-local\s*$", text, re.M)
     declared = set(re.findall(r"^  - (\w+)\s*$", text, re.M))

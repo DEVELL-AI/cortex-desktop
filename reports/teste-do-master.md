@@ -1,6 +1,7 @@
 # Teste manual do Cortex Desktop, fase 1
 
-Use uma máquina Mac ou Windows para este teste. O plugin deve estar instalado no Cortex, mas nasce desligado.
+Use uma máquina Mac ou Windows para este teste. O plugin deve estar instalado no Cortex e está ligado por decisão
+registrada no manifesto. A conexão só fica utilizável depois do pareamento do app.
 
 1. No Mac, instale Xcode Command Line Tools. No Windows, instale Visual Studio Build Tools com C++ e WebView2. Na raiz do repositório, compile:
 
@@ -11,7 +12,7 @@ Use uma máquina Mac ou Windows para este teste. O plugin deve estar instalado n
 
    Se `cargo tauri` não existir, instale o Tauri CLI 2 uma vez com `cargo install tauri-cli --version "^2"` e repita o comando. Abra o instalador gerado em `app/target/release/bundle/`.
 
-2. No Cortex, instale o pacote `plugin/computador-local`, habilite o plugin **Computador local** na página de plugins e reinicie o Cortex. Confirme que o plugin está habilitado antes de continuar.
+2. No Cortex, instale o pacote `plugin/computador-local` e reinicie o Cortex. Confirme que o plugin **Computador local** está habilitado antes de continuar.
 
 3. Com a sessão do dono aberta no dashboard, emita um código pelo endpoint:
 
@@ -27,12 +28,12 @@ Use uma máquina Mac ou Windows para este teste. O plugin deve estar instalado n
 
 6. No chat do Cortex, como dono, execute nesta ordem:
 
-   - `javis_app_list` e confirme o app liberado na lista.
-   - `javis_app_open` com o nome exato do app e confirme a abertura.
+   - `desktop_app_list` e confirme o app liberado na lista.
+   - `desktop_app_open` com o nome exato do app e confirme a abertura.
    - `local_file_write` para `PASTA_LIBERADA/cortex-desktop-probe.txt`, com conteúdo curto e modo `create`.
    - `local_file_read` para o mesmo caminho e confirme que o texto retornado é igual.
    - `local_file_list` para `PASTA_LIBERADA` e confirme o arquivo na lista.
-   - `javis_app_close` com o nome exato do app e confirme o fechamento.
+   - `desktop_app_close` com o nome exato do app e confirme o fechamento.
 
    Abra o registro no Cortex Desktop e confirme as ações, sem conteúdo de arquivo no log. Acione **Pausar**, repita uma chamada e confirme a resposta de pausa; acione **Retomar** e confirme que uma nova chamada volta a funcionar.
 

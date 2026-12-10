@@ -234,6 +234,19 @@
     for (const m of historico) desenhar(m.papel, m.texto);
     resumoRodape();
     await atualizarContexto();
+    // Abrir o painel numa aba é o gesto do Master: libera a aba ativa sozinha, exceto e-mail/banco (esses pedem o botão).
+    try {
+      const a = ctx.ativa;
+      if (a && !a.no_grupo && C.hostDe(a.url)) {
+        const v = await enviarBg("verificar", { tabId: a.id });
+        if (!v.risco) {
+          await enviarBg("liberar", { tabId: a.id });
+          await atualizarContexto();
+        }
+      }
+    } catch (e) {
+      /* fica o botão manual */
+    }
     chrome.tabs.onActivated.addListener(agendarContexto);
     chrome.tabs.onUpdated.addListener((id, info) => {
       if (info.status || info.title || info.groupId !== undefined) agendarContexto();

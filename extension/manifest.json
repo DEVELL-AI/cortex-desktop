@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Cortex Navegador",
   "description": "Permite que o assistente Cortex opere SOMENTE as abas que você colocar no grupo CORTEX, com chat no painel lateral. Funciona com o app Cortex Desktop ou conectado direto ao servidor.",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "minimum_chrome_version": "116",
   "action": {
     "default_title": "Cortex",

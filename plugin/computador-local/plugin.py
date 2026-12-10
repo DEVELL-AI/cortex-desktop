@@ -342,7 +342,6 @@ const NOMES={desktop:'App Cortex Desktop',browser:'Navegador (extensão direta)'
 function fmt(c){return c&&c.length===8?c.slice(0,4)+'-'+c.slice(4):c}
 function el(tag,cls,txt){const e=document.createElement(tag);if(cls)e.className=cls;if(txt!==undefined)e.textContent=txt;return e}
 async function revogar(kind){
- if(!confirm('Desparear '+NOMES[kind]+'? Será preciso um novo código.'))return;
  await fetch(base+'revoke?kind='+encodeURIComponent(kind),{method:'POST',credentials:'include'});status();}
 async function status(){try{const r=await(await fetch(base+'status')).json();
  const st=document.getElementById('st'),lista=document.getElementById('lista');st.textContent='';lista.textContent='';
@@ -355,7 +354,9 @@ async function status(){try{const r=await(await fetch(base+'status')).json();
   left.appendChild(el('b','',(d.device&&d.device.name)||NOMES[kind]));
   const desde=quando(d.device&&d.device.paired_at);if(desde)left.appendChild(el('div','','Pareado desde '+desde));
   left.appendChild(el('div',d.connected?'ok':'no',(d.connected?'Conectado agora':'Fora do ar agora')+(d.connected&&d.paused?' (pausado)':'')));
-  const b=el('button','sec peq','Desparear');b.onclick=()=>revogar(kind);
+  const b=el('button','sec peq','Desparear');b.onclick=()=>{if(b.dataset.ok){revogar(kind);return;}
+   // Sem confirm(): o painel roda em iframe sandbox sem allow-modals, e o confirm() nativo é bloqueado (o botão parecia morto).
+   b.dataset.ok='1';b.textContent='Confirmar desparear?';setTimeout(()=>{delete b.dataset.ok;b.textContent='Desparear';},5000);};
   row.appendChild(left);row.appendChild(b);lista.appendChild(row);}
  if(!n)lista.appendChild(el('p','','Nenhum dispositivo pareado.'));
  if(r.browser_route&&r.browser_route!=='none')st.appendChild(el('div','','Ferramentas do navegador servidas por: '+(r.browser_route==='app'?'app Cortex Desktop':'extensão direta')));

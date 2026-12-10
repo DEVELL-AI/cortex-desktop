@@ -86,13 +86,25 @@ async function liberarAba(tabId) {
     const g = await chrome.tabGroups.get(id);
     if (g.windowId === aba.windowId) grupoId = id;
   }
+  const agrupar = async (opts) => {
+    try {
+      return await chrome.tabs.group(opts);
+    } catch (e) {
+      // Janela popup/app não aceita grupos: leva a aba para uma janela normal e tenta de novo.
+      if (!/not supported|grouping/i.test(String(e && e.message))) throw e;
+      const j = await chrome.windows.create({ tabId, type: "normal", focused: false });
+      const outra = opts.groupId !== undefined ? await chrome.tabGroups.get(opts.groupId) : null;
+      if (outra && outra.windowId !== j.id) await chrome.tabs.move(tabId, { windowId: outra.windowId, index: -1 });
+      return await chrome.tabs.group(opts);
+    }
+  };
   if (grupoId === -1) {
-    grupoId = await chrome.tabs.group({ tabIds: [tabId] });
+    grupoId = await agrupar({ tabIds: [tabId] });
     await chrome.tabGroups.update(grupoId, { title: L.NOME_GRUPO, color: "purple" });
     vivos.add(grupoId);
     await salvarGrupos(vivos);
   } else {
-    await chrome.tabs.group({ tabIds: [tabId], groupId: grupoId });
+    await agrupar({ tabIds: [tabId], groupId: grupoId });
   }
   await avisarGrupo();
   return grupoId;
@@ -257,9 +269,16 @@ const OPS = {
   async tab_open(p, confirmado) {
     if (!L.eHttp(p.url)) throw new ErroOp("invalid_params", "só http e https");
     const vivos = await gruposVivos();
-    if (vivos.size === 0) throw new ErroOp("not_found", "nenhuma aba no grupo CORTEX: clique no ícone da extensão numa aba");
     if (!confirmado && L.eDominioFinanceiro(p.url)) {
       return pedirConfirmacao("tab_open", p, { id: -1, url: p.url }, null);
+    }
+    if (vivos.size === 0) {
+      // Sem grupo ainda: o site pedido abre numa aba nova e ela vira a primeira do grupo CORTEX.
+      const w = await chrome.windows.getLastFocused({ windowTypes: ["normal"] }).catch(() => null);
+      const nova = await chrome.tabs.create({ url: p.url, ...(w ? { windowId: w.id } : {}), active: false });
+      await liberarAba(nova.id);
+      await esperarCarga(nova.id);
+      return resumoAba(await exigirNoGrupo(nova.id));
     }
     const grupoId = [...vivos][0];
     const g = await chrome.tabGroups.get(grupoId);

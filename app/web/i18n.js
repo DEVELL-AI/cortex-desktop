@@ -41,6 +41,16 @@ const TEXTOS = {
       "Gerar um codigo novo desconecta a extensao atual. Voce precisara colar o codigo novo no icone dela. Continuar?",
     browser_enabled: "Permitir a extensao do navegador",
     save_port: "Salvar porta",
+    sec_terminal: "Terminal (controle total)",
+    terminal_hint:
+      "Deixa o Cortex executar comandos de terminal neste computador, como voce. Vem DESLIGADO. Ao ligar, o app pede sua confirmacao.",
+    terminal_enabled: "Permitir que o Cortex use o terminal",
+    terminal_on_warning:
+      "TERMINAL LIGADO: o Cortex pode executar comandos neste computador com os seus poderes.",
+    terminal_mode_ask: "Avisar antes de cada comando (recomendado)",
+    terminal_mode_run: "Apenas executar, sem perguntar",
+    terminal_blocked_hint:
+      "Em qualquer modalidade, comandos destrutivos (apagar a raiz ou a home, formatar disco, desligar o computador) nunca rodam, e sudo ou baixar e executar scripts sempre pedem sua confirmacao.",
     sec_log: "Registro local",
     refresh: "Atualizar",
     pause_hint:
@@ -112,6 +122,16 @@ const TEXTOS = {
       "Generating a new code disconnects the current extension. You will need to paste the new code in its icon. Continue?",
     browser_enabled: "Allow the browser extension",
     save_port: "Save port",
+    sec_terminal: "Terminal (full control)",
+    terminal_hint:
+      "Lets Cortex run terminal commands on this computer, as you. It is OFF by default. Turning it on asks for your confirmation.",
+    terminal_enabled: "Allow Cortex to use the terminal",
+    terminal_on_warning:
+      "TERMINAL ON: Cortex can run commands on this computer with your privileges.",
+    terminal_mode_ask: "Ask before every command (recommended)",
+    terminal_mode_run: "Just run, without asking",
+    terminal_blocked_hint:
+      "In any mode, destructive commands (wiping the root or home, formatting a disk, shutting the computer down) never run, and sudo or download-and-run scripts always ask for your confirmation.",
     sec_log: "Local log",
     refresh: "Refresh",
     pause_hint:

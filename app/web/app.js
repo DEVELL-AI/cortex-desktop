@@ -114,6 +114,7 @@ function pintar(snap) {
   $("liberar-todos").checked = !!snap.allow_all_apps;
 
   pintarNavegador(snap.browser);
+  pintarTerminal(snap.terminal);
 
   // Registro
   $("log").textContent = (snap.log || []).join("\n");
@@ -147,6 +148,20 @@ function pintarNavegador(b) {
     $("ponte-porta").value = b.port;
   }
   $("ponte-ligada").checked = !!b.enabled;
+}
+
+/** Estado do terminal (so mostra; quem confirma e valida e o Rust). */
+function pintarTerminal(t) {
+  if (!t) {
+    return;
+  }
+  const ligado = !!t.enabled;
+  $("terminal-ligado").checked = ligado;
+  $("terminal-alerta").classList.toggle("oculto", !ligado);
+  $("terminal-modos").classList.toggle("oculto", !ligado);
+  document.querySelectorAll('input[name="terminal-modo"]').forEach((radio) => {
+    radio.checked = radio.value === (t.mode === "run" ? "run" : "ask");
+  });
 }
 
 async function recarregar() {
@@ -285,6 +300,19 @@ function ligarEventos() {
     );
   $("ponte-ligada").addEventListener("change", salvarPonte);
   $("salvar-porta").addEventListener("click", salvarPonte);
+
+  // Terminal: o Rust mostra o alerta forte e so muda se o usuario confirmar;
+  // se ele negar, o snapshot volta com o estado antigo e a tela se corrige.
+  $("terminal-ligado").addEventListener("change", () =>
+    acao(invoke("set_terminal_enabled", { enabled: $("terminal-ligado").checked })),
+  );
+  document.querySelectorAll('input[name="terminal-modo"]').forEach((radio) => {
+    radio.addEventListener("change", () => {
+      if (radio.checked) {
+        acao(invoke("set_terminal_mode", { mode: radio.value }));
+      }
+    });
+  });
 
   // A bandeja e a conexao avisam quando o estado muda.
   const pararStatus = ouvir("status", recarregar);

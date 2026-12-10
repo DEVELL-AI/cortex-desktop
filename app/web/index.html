@@ -154,6 +154,36 @@
         </div>
       </section>
 
+      <!-- Terminal (controle total): desligado por padrao -->
+      <section id="sec-terminal">
+        <h2 data-i18n="sec_terminal">Terminal (controle total)</h2>
+        <p class="vazio" data-i18n="terminal_hint">
+          Deixa o Cortex executar comandos de terminal neste computador, como voce. Vem DESLIGADO. Ao ligar, o app pede sua confirmacao.
+        </p>
+        <div class="linha">
+          <label style="display:flex;gap:8px;align-items:center">
+            <input id="terminal-ligado" type="checkbox" />
+            <span data-i18n="terminal_enabled">Permitir que o Cortex use o terminal</span>
+          </label>
+        </div>
+        <p id="terminal-alerta" class="aviso oculto" role="alert" data-i18n="terminal_on_warning">
+          TERMINAL LIGADO: o Cortex pode executar comandos neste computador com os seus poderes.
+        </p>
+        <div id="terminal-modos" class="oculto" style="margin-top: 10px">
+          <label style="display:flex;gap:8px;align-items:center">
+            <input type="radio" name="terminal-modo" value="ask" />
+            <span data-i18n="terminal_mode_ask">Avisar antes de cada comando (recomendado)</span>
+          </label>
+          <label style="display:flex;gap:8px;align-items:center">
+            <input type="radio" name="terminal-modo" value="run" />
+            <span data-i18n="terminal_mode_run">Apenas executar, sem perguntar</span>
+          </label>
+          <p class="vazio" data-i18n="terminal_blocked_hint">
+            Em qualquer modalidade, comandos destrutivos (apagar a raiz ou a home, formatar disco, desligar o computador) nunca rodam, e sudo ou baixar e executar scripts sempre pedem sua confirmacao.
+          </p>
+        </div>
+      </section>
+
       <!-- Registro local -->
       <section id="sec-log">
         <h2 data-i18n="sec_log">Registro local</h2>

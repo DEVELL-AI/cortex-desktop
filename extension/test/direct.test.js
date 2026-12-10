@@ -33,7 +33,7 @@ test("normalizarCodigo e tokenValido", () => {
 });
 
 test("montarHello: kind browser, só capacidades browser_*, auth exclusiva", () => {
-  const h = D.montarHello({ codigo: "ABCD-2345", so: "linux", versao: "0.2.0", idioma: "pt-BR", nome: "Chrome no Linux" });
+  const h = D.montarHello({ codigo: "ABCD-2345", so: "linux", versao: "0.3.0", idioma: "pt-BR", nome: "Chrome no Linux" });
   assert.equal(h.type, "hello");
   assert.equal(h.v, 1);
   assert.match(h.id, /^[A-Za-z0-9_-]{8,64}$/);

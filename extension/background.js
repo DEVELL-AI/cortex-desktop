@@ -460,7 +460,18 @@ async function configDireto() {
   return { servidor: l.servidor || "", token: D.tokenValido(l.tokenDireto) ? l.tokenDireto : "", codigo: s.codigoDireto || "" };
 }
 
+// Conectado direto: o clique no ícone abre o chat no painel lateral. Fora disso, abre o popup (pareamento e ajustes).
+function ajustarIcone(conectadoDireto) {
+  try {
+    chrome.action.setPopup({ popup: conectadoDireto ? "" : "popup.html" });
+    chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: !!conectadoDireto });
+  } catch (e) {
+    /* Chrome sem sidePanel: o popup continua sendo o caminho */
+  }
+}
+
 function estadoDireto(estado, motivoTxt) {
+  ajustarIcone(estado === "conectado");
   chrome.action.setBadgeText({ text: estado === "conectado" ? "" : "!" });
   chrome.action.setBadgeBackgroundColor({ color: "#b45309" });
   return motivoTxt;
@@ -662,6 +673,7 @@ async function conectar() {
     return conectarDireto();
   }
   await fecharDireto();
+  ajustarIcone(false);
   return conectarLocal();
 }
 // ---------- mensagens do popup ----------
@@ -733,6 +745,16 @@ chrome.runtime.onMessage.addListener((msg, sender, responder) => {
         const aba = await chrome.tabs.get(msg.tabId);
         const vivos = await gruposVivos();
         return { risco: L.tipoDeRisco(aba.url || ""), no_grupo: aba.groupId !== -1 && vivos.has(aba.groupId), host: L.hostDe(aba.url || "") };
+      }
+      case "contexto": {
+        // Aba ativa da janela do painel e abas do grupo CORTEX (só título e URL, como a ferramenta browser_abas).
+        const [aba] = await chrome.tabs.query({ active: true, windowId: Number(msg.windowId) });
+        const vivos = await gruposVivos();
+        const grupo = (await abasDoGrupo()).map(resumoAba);
+        const ativa = aba
+          ? { id: aba.id, title: aba.title || "", url: aba.url || "", no_grupo: aba.groupId !== -1 && vivos.has(aba.groupId) }
+          : null;
+        return { ativa, grupo };
       }
       case "liberar":
         await liberarAba(msg.tabId);

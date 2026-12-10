@@ -1,11 +1,11 @@
 {
   "manifest_version": 3,
   "name": "Cortex Navegador",
-  "description": "Permite que o assistente Cortex opere SOMENTE as abas que você colocar no grupo CORTEX. Funciona com o app Cortex Desktop ou conectado direto ao servidor.",
-  "version": "0.2.0",
+  "description": "Permite que o assistente Cortex opere SOMENTE as abas que você colocar no grupo CORTEX, com chat no painel lateral. Funciona com o app Cortex Desktop ou conectado direto ao servidor.",
+  "version": "0.3.0",
   "minimum_chrome_version": "116",
   "action": {
-    "default_title": "Cortex: liberar esta aba",
+    "default_title": "Cortex",
     "default_popup": "popup.html",
     "default_icon": {
       "16": "icons/icon16.png",
@@ -30,7 +30,8 @@
     "activeTab",
     "storage",
     "alarms",
-    "notifications"
+    "notifications",
+    "sidePanel"
   ],
   "host_permissions": [
     "<all_urls>"
@@ -42,5 +43,8 @@
   ],
   "content_security_policy": {
     "extension_pages": "script-src 'self'; object-src 'self'; connect-src 'self' ws://127.0.0.1:* wss: https:"
+  },
+  "side_panel": {
+    "default_path": "sidepanel.html"
   }
 }

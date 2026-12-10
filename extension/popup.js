@@ -22,6 +22,17 @@
   let abaAtual = null;
   let modoAtual = "local";
 
+  // Aberto como janela de ajustes (do painel lateral), "esta aba" é a ativa da última janela normal em foco.
+  async function abaDeTrabalho() {
+    if (new URLSearchParams(location.search).get("janela") === "1") {
+      const j = await chrome.windows.getLastFocused({ windowTypes: ["normal"] });
+      const [a] = await chrome.tabs.query({ active: true, windowId: j.id });
+      return a || null;
+    }
+    const [aba] = await chrome.tabs.query({ active: true, currentWindow: true });
+    return aba || null;
+  }
+
   function falar(texto) {
     $("msg").textContent = texto || "";
   }
@@ -34,8 +45,7 @@
   }
 
   async function atualizar() {
-    const [aba] = await chrome.tabs.query({ active: true, currentWindow: true });
-    abaAtual = aba || null;
+    abaAtual = await abaDeTrabalho();
     const e = await enviar("estado");
     modoAtual = e.modo;
     for (const r of document.querySelectorAll('input[name="modo"]')) r.checked = r.value === e.modo;
@@ -45,6 +55,7 @@
     caixa.textContent = direto ? TEXTO_DIRETO[e.direto.estado] || e.direto.estado : TEXTO_ESTADO[e.motivo] || e.motivo;
     caixa.className = "estado" + (ok ? " ok" : "");
     if (ok) caixa.textContent += " Abas no grupo CORTEX: " + e.grupo + ".";
+    $("abrir-chat").classList.toggle("oculto", !(ok && direto));
     $("bloco-direto").classList.toggle("oculto", !direto);
     $("bloco-codigo").classList.toggle("oculto", direto || (e.tem_codigo && e.motivo === "conectado"));
     $("porta").value = e.porta;
@@ -83,6 +94,16 @@
     if (await chrome.permissions.contains({ origins: [padrao] })) return true;
     return chrome.permissions.request({ origins: [padrao] });
   }
+
+  // sidePanel.open só vale dentro do gesto do usuário (este clique).
+  $("abrir-chat").addEventListener("click", async () => {
+    try {
+      await chrome.sidePanel.open({ windowId: abaAtual.windowId });
+      window.close();
+    } catch (e) {
+      falar("Não foi possível abrir o painel: " + e.message);
+    }
+  });
 
   $("parear").addEventListener("click", async () => {
     try {

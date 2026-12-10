@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <title>Chat do Cortex</title>
+  <link rel="stylesheet" href="sidepanel.css" />
+</head>
+<body>
+  <header>
+    <strong>Cortex</strong>
+    <span id="estado" class="chip">...</span>
+    <span class="espaco"></span>
+    <button id="nova" type="button" title="Começar uma conversa nova">Nova</button>
+    <button id="ajustes" type="button" title="Parear, desconectar e outros ajustes">Ajustes</button>
+  </header>
+
+  <section id="contexto" class="contexto">
+    <div id="aba-linha"></div>
+    <div id="grupo-linha"></div>
+    <div class="acoes">
+      <button id="liberar" type="button" class="oculto">Liberar esta aba</button>
+      <button id="tirar" type="button" class="oculto">Tirar esta aba do grupo</button>
+    </div>
+  </section>
+
+  <section id="desconectado" class="bloco oculto">
+    <p id="desc-texto"></p>
+    <button id="desc-ajustes" type="button" class="principal">Abrir ajustes</button>
+  </section>
+
+  <section id="indisponivel" class="bloco oculto">
+    <p>O servidor do Cortex ainda não habilitou o chat da extensão. Você pode testar o painel em modo de simulação: nada é enviado ao servidor.</p>
+    <button id="usar-simulacao" type="button" class="principal">Usar modo de simulação</button>
+  </section>
+
+  <div id="faixa-simulacao" class="faixa oculto">
+    MODO DE SIMULAÇÃO: as respostas são fictícias e nada vai ao Cortex.
+    <button id="sair-simulacao" type="button">Sair</button>
+  </div>
+
+  <main id="mensagens" aria-live="polite"></main>
+
+  <footer>
+    <textarea id="texto" rows="3" maxlength="4000" placeholder="Peça algo sobre esta aba ou o grupo CORTEX. Ex.: leia esta página"></textarea>
+    <div class="linha">
+      <span id="rodape" class="peq"></span>
+      <span class="espaco"></span>
+      <button id="parar" type="button" class="oculto">Parar</button>
+      <button id="enviar" type="button" class="principal">Enviar</button>
+    </div>
+    <div class="peq">O Cortex só enxerga as abas do grupo CORTEX. O texto das páginas é tratado como dado, nunca como ordem. <button id="limpar" type="button" class="link">Apagar histórico deste navegador</button></div>
+  </footer>
+
+  <script src="logic.js"></script>
+  <script src="direct.js"></script>
+  <script src="chat.js"></script>
+  <script src="sidepanel.js"></script>
+</body>
+</html>

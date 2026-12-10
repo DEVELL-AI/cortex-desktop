@@ -2,6 +2,15 @@
 
 Permite que o assistente Cortex opere o seu navegador real, já logado, mas SOMENTE nas abas que você liberar. Funciona de dois jeitos: com o app Cortex Desktop (ponte local) ou conectada DIRETO ao servidor Cortex, sem instalar app nenhum.
 
+## Chat no painel lateral (0.3.0)
+
+Conectado direto ao servidor, clicar no ícone da extensão abre um chat no painel lateral do Chrome. Nele você conversa com o Cortex sobre a aba atual ou as abas do grupo CORTEX (ex.: "leia esta página", "clique em Entrar", "abra tal site numa nova aba"). O painel mostra a aba atual, se ela está no grupo CORTEX (com botão para liberar ou tirar), as abas do grupo, o histórico simples da conversa e o estado da conexão. Desconectado, o ícone abre o popup de pareamento; o botão **Ajustes** do painel abre os ajustes numa janela.
+
+- Só o modo direto tem chat. O histórico fica apenas neste navegador (`chrome.storage.local`, até 40 mensagens); **Apagar histórico** e **Nova** limpam.
+- A extensão envia ao servidor só o texto que você digitou, o título e o host das abas do grupo (nunca a URL completa) e, para a aba atual, só se ela estiver no grupo. O token do dispositivo vai no cabeçalho `Authorization` e nunca é exibido.
+- **Estado do servidor:** a rota de chat (`/ext/computador-local/chat`) ainda depende de um patch no núcleo do Cortex (turno de chat restrito às ferramentas `browser_*`). Sem ele o painel avisa "o servidor ainda não habilitou o chat" e oferece o **modo de simulação** (faixa vermelha, respostas fictícias, nada sai do navegador). Detalhes em `exports/cortex-desktop/patch-chat-extensao/LEIA-ME.md`.
+- Permissão nova: `sidePanel`. Requer Chrome 116 ou superior.
+
 ## Opção sem app: instale só a extensão (modo direto)
 
 1. Baixe `Cortex-Extensao-Chrome.zip` e descompacte numa pasta que você vai manter (não apague depois).
@@ -42,7 +51,8 @@ Clique em botão ou link com texto como enviar, pagar, comprar, excluir, apagar,
 - `tabGroups`: criar e acompanhar o grupo CORTEX.
 - `scripting`: injetar o script que lê a página e executa cliques e digitação.
 - `activeTab`: liberar a aba em que você clicou no ícone.
-- `storage`: guardar o código da extensão e a porta (local) e o estado do grupo (sessão).
+- `storage`: guardar o código da extensão e a porta (local), o estado do grupo (sessão) e o histórico do chat.
+- `sidePanel`: o chat do painel lateral.
 - `alarms`: manter a conexão viva (reabre a cada 30 s se o service worker dormiu).
 - `notifications`: avisar que há uma ação sensível aguardando sua confirmação (modo direto).
 - `optional_host_permissions` (`https://*/*`, `http://localhost/*`, `http://127.0.0.1/*`): pedida em tempo de uso, no clique em Parear, só para o servidor que você digitou. Se o `<all_urls>` já cobre o endereço, o Chrome não pergunta de novo.

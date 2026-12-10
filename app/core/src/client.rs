@@ -863,11 +863,14 @@ async fn handle_request(
     cancel_rx: watch::Receiver<bool>,
 ) {
     let tool = Tool::parse(&req.tool_name);
-    let timeout = Duration::from_millis(
-        req.timeout_ms
-            .min(ctx.limits.max_timeout_ms)
-            .max(MIN_TIMEOUT_MS),
-    );
+    // O terminal tem prazo próprio (comandos longos); as demais usam o do request.
+    let timeout = ctx.dispatcher.outer_timeout(&req).unwrap_or_else(|| {
+        Duration::from_millis(
+            req.timeout_ms
+                .min(ctx.limits.max_timeout_ms)
+                .max(MIN_TIMEOUT_MS),
+        )
+    });
     let pause_rx = ctx.pause_tx.subscribe();
     let dispatcher = ctx.dispatcher.clone();
     let work_req = req.clone();
@@ -887,6 +890,11 @@ async fn handle_request(
         .lock()
         .unwrap_or_else(|p| p.into_inner())
         .remove(&req.id);
+    // Prazo, cancelamento, pausa ou conexão caída: o trabalho em segundo plano
+    // não pode continuar (o terminal mata o processo filho).
+    if !matches!(verdict, Verdict::Done(_)) {
+        ctx.dispatcher.cancel_request(&req.id);
+    }
 
     let (frame, target, error_code) = match verdict {
         Verdict::Done(report) => match report.outcome {

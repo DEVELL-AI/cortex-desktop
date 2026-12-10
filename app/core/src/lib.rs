@@ -21,4 +21,5 @@ pub mod platform;
 pub mod protocol;
 pub mod sanitize;
 pub mod session;
+pub mod terminal;
 pub mod vault;

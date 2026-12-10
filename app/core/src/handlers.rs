@@ -16,8 +16,9 @@
 use std::fs;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, RwLock};
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, RwLock};
 use std::thread;
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
@@ -34,6 +35,7 @@ use crate::apps::{
 use crate::browser_tools::{self, BrowserLink};
 use crate::log::{Level, LocalLog};
 use crate::pause::PauseState;
+use crate::terminal;
 use crate::permissions::{Access, FolderPermissions, PermissionError};
 use crate::protocol::{
     rfc3339_utc, ErrorCode, IncomingRequest, Limits, Tool, ToolError, MAX_PATH_LEN,
@@ -51,7 +53,70 @@ pub enum ConfirmAction {
     /// Ação sensível numa aba do navegador (clique em "pagar", senha, submit...).
     /// `target` traz a descrição montada pela extensão, já sanitizada.
     BrowserAction,
+    /// Comando de terminal na modalidade "avisar antes de cada comando".
+    /// `target` traz o comando exato.
+    TerminalCommand,
+    /// Comando de risco (sudo, curl | sh...) que pergunta MESMO na modalidade
+    /// "apenas executar". `target` traz o motivo e o comando exato.
+    TerminalRisky,
+    /// Exclusão definitiva (sem lixeira) de arquivo ou pasta.
+    DeletePermanent,
 }
+
+/// Modalidade do terminal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TerminalMode {
+    /// Mostra o comando e espera o usuário aprovar (padrão).
+    #[default]
+    Ask,
+    /// Roda sem perguntar (menos bloqueados e "sempre-pergunta").
+    Run,
+}
+
+impl TerminalMode {
+    pub fn from_config(text: &str) -> Self {
+        if text == "run" {
+            TerminalMode::Run
+        } else {
+            TerminalMode::Ask
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            TerminalMode::Ask => "ask",
+            TerminalMode::Run => "run",
+        }
+    }
+}
+
+/// Configuração do terminal, aplicada pelo shell a cada mudança.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TerminalSettings {
+    pub enabled: bool,
+    pub mode: TerminalMode,
+    pub default_timeout_secs: u64,
+    pub max_timeout_secs: u64,
+}
+
+impl Default for TerminalSettings {
+    /// Desligado: o terminal é uma opção do usuário.
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            mode: TerminalMode::Ask,
+            default_timeout_secs: terminal::DEFAULT_TIMEOUT_SECS,
+            max_timeout_secs: terminal::DEFAULT_MAX_TIMEOUT_SECS,
+        }
+    }
+}
+
+/// Folga somada ao prazo externo do `terminal`: cobre a caixa de confirmação
+/// (que espera até 120 s) e o tempo de matar o processo.
+pub const TERMINAL_OUTER_EXTRA_SECS: u64 = 150;
+
+/// Maior comando que o usuário consegue conferir inteiro na caixa de confirmação.
+const MAX_CONFIRMABLE_COMMAND: usize = 3000;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConfirmRequest {
@@ -163,6 +228,18 @@ pub struct Dispatcher {
     options: DispatcherOptions,
     /// Ponte com a extensão do navegador; `None` enquanto desligada.
     browser: RwLock<Option<Arc<dyn BrowserLink>>>,
+    /// Configuração do terminal (desligado por padrão).
+    terminal: RwLock<TerminalSettings>,
+    /// Requests em andamento que sabem ser cancelados de fora (terminal).
+    running: Mutex<HashMap<String, Arc<AtomicBool>>>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TerminalParams {
+    command: String,
+    cwd: Option<String>,
+    timeout_secs: Option<u64>,
 }
 
 #[derive(Deserialize, Default)]
@@ -390,6 +467,37 @@ pub fn dangerous_extension(path: &Path) -> bool {
     has_bad_ext || inside_app_bundle
 }
 
+/// Pasta inicial do terminal: a home do usuário (ou a temporária, sem home).
+fn home_dir() -> PathBuf {
+    std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(PathBuf::from)
+        .filter(|p| p.is_dir())
+        .unwrap_or_else(std::env::temp_dir)
+}
+
+/// Comando para a caixa de confirmação: caractere invisível ou de direção
+/// (que poderia disfarçar o comando) vira `\u{xxxx}`; quebra de linha e tab ficam.
+fn visible_command(command: &str) -> String {
+    command
+        .chars()
+        .map(|c| {
+            if c != '\n' && c != '\t' && crate::log::is_invisible_control(c) {
+                format!("\\u{{{:04x}}}", c as u32)
+            } else {
+                c.to_string()
+            }
+        })
+        .collect()
+}
+
+/// Alvo do log e do evento para o dashboard: o comando em uma linha, sem
+/// segredos (mesma redação do log) e curto.
+fn terminal_log_target(command: &str) -> String {
+    let one_line = command.replace(['\n', '\r'], " ; ");
+    truncate_chars(&crate::log::redact(&one_line), 200)
+}
+
 fn truncate_chars(text: &str, max: usize) -> String {
     text.chars().take(max).collect()
 }
@@ -414,7 +522,48 @@ impl Dispatcher {
             limits: RwLock::new(Limits::local()),
             options,
             browser: RwLock::new(None),
+            terminal: RwLock::new(TerminalSettings::default()),
+            running: Mutex::new(HashMap::new()),
         }
+    }
+
+    /// Aplica a configuração do terminal (ligar, modalidade, tempos).
+    pub fn set_terminal(&self, settings: TerminalSettings) {
+        *self.terminal.write().unwrap_or_else(|p| p.into_inner()) = settings;
+    }
+
+    pub fn terminal_settings(&self) -> TerminalSettings {
+        *self.terminal.read().unwrap_or_else(|p| p.into_inner())
+    }
+
+    /// Avisa um request em andamento que ele foi cancelado de fora (prazo
+    /// estourado, cancelamento do servidor, conexão caída). O terminal mata o
+    /// processo filho; as outras ferramentas ignoram.
+    pub fn cancel_request(&self, id: &str) {
+        if let Some(flag) = self
+            .running
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .get(id)
+        {
+            flag.store(true, Ordering::SeqCst);
+        }
+    }
+
+    /// Prazo externo próprio de uma ferramenta, quando ela não usa o
+    /// `timeout_ms` do request (só o terminal, que aceita comandos longos).
+    pub fn outer_timeout(&self, req: &IncomingRequest) -> Option<Duration> {
+        if Tool::parse(&req.tool_name) != Some(Tool::Terminal) {
+            return None;
+        }
+        let settings = self.terminal_settings();
+        let secs = req
+            .params
+            .get("timeout_secs")
+            .and_then(Value::as_u64)
+            .unwrap_or(settings.default_timeout_secs)
+            .clamp(1, settings.max_timeout_secs.max(1));
+        Some(Duration::from_secs(secs + TERMINAL_OUTER_EXTRA_SECS))
     }
 
     /// Liga (ou desliga, com `None`) a ponte da extensão do navegador.
@@ -469,9 +618,19 @@ impl Dispatcher {
                     .get("bytes_written")
                     .or_else(|| value.get("size"))
                     .and_then(Value::as_u64);
-                let text = match size {
-                    Some(n) => format!("ok bytes={n}"),
-                    None => "ok".to_owned(),
+                let text = match (size, value.get("exit_code")) {
+                    (Some(n), _) => format!("ok bytes={n}"),
+                    // Terminal: só o resumo; a saída do comando nunca vai para o log.
+                    (None, Some(code)) => format!(
+                        "ok exit={}{}",
+                        code.as_i64().map(|c| c.to_string()).unwrap_or_else(|| "-".into()),
+                        if value.get("timed_out") == Some(&Value::Bool(true)) {
+                            " timed_out"
+                        } else {
+                            ""
+                        }
+                    ),
+                    (None, None) => "ok".to_owned(),
                 };
                 (Level::Info, text)
             }
@@ -513,6 +672,154 @@ impl Dispatcher {
             | Tool::BrowserOpen
             | Tool::BrowserScreenshot
             | Tool::BrowserClose => self.browser_tool(tool, req, target),
+            Tool::Terminal => self.terminal_tool(req, parse_params(&req.params)?, target),
+            Tool::FileMove | Tool::FileMkdir | Tool::FileDelete => Err(ToolError::new(
+                ErrorCode::UnsupportedTool,
+                "ferramenta ainda não disponível",
+            )),
+        }
+    }
+
+    // ---------- terminal ----------
+
+    /// `terminal`: desligado por padrão; bloqueados nunca rodam; "sempre
+    /// pergunta" pergunta em qualquer modalidade; o resto depende da modalidade.
+    fn terminal_tool(
+        &self,
+        req: &IncomingRequest,
+        p: TerminalParams,
+        target: &mut Option<String>,
+    ) -> ToolResult {
+        let settings = self.terminal_settings();
+        if !settings.enabled {
+            return Err(denied("terminal desligado no app"));
+        }
+        let command = p.command;
+        if command.trim().is_empty() {
+            return Err(invalid("comando vazio"));
+        }
+        if command.len() > terminal::MAX_COMMAND_BYTES {
+            return Err(invalid("comando grande demais (máximo 16 KiB)"));
+        }
+        if command.contains('\0') {
+            return Err(invalid("comando com byte nulo"));
+        }
+        *target = Some(terminal_log_target(&command));
+
+        let timeout_secs = match p.timeout_secs {
+            None => settings.default_timeout_secs.min(settings.max_timeout_secs),
+            Some(0) => return Err(invalid("timeout_secs precisa ser maior que zero")),
+            Some(n) if n > settings.max_timeout_secs => {
+                return Err(invalid(&format!(
+                    "timeout_secs acima do máximo configurado no app ({} s)",
+                    settings.max_timeout_secs
+                )))
+            }
+            Some(n) => n,
+        };
+        let cwd = match p.cwd {
+            Some(dir) => {
+                self.check_path_text(&dir)?;
+                let path = PathBuf::from(&dir);
+                if !path.is_absolute() {
+                    return Err(invalid("cwd precisa ser um caminho absoluto"));
+                }
+                match fs::metadata(&path) {
+                    Ok(meta) if meta.is_dir() => path,
+                    Ok(_) => {
+                        return Err(ToolError::new(
+                            ErrorCode::NotADirectory,
+                            "cwd não é uma pasta",
+                        ))
+                    }
+                    Err(e) => return Err(map_io(&e)),
+                }
+            }
+            None => home_dir(),
+        };
+
+        let class = terminal::classify(&command);
+        match class.level {
+            terminal::Level::Blocked => {
+                return Err(denied(&format!(
+                    "comando bloqueado pela lista fixa do app: {}",
+                    class.reason
+                )));
+            }
+            terminal::Level::Ask => {
+                let shown = format!("{}\n{}", class.reason, visible_command(&command));
+                self.confirm_full(ConfirmAction::TerminalRisky, &shown, req)?;
+            }
+            terminal::Level::Free if settings.mode == TerminalMode::Ask => {
+                self.confirm_full(ConfirmAction::TerminalCommand, &visible_command(&command), req)?;
+            }
+            terminal::Level::Free => {}
+        }
+        // Pausar enquanto a caixa estava aberta cancela o comando.
+        self.ensure_active()?;
+
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.running
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .insert(req.id.clone(), cancel.clone());
+        let opts = terminal::ExecOptions::new(
+            command.clone(),
+            cwd.clone(),
+            Duration::from_secs(timeout_secs),
+        );
+        let outcome = terminal::run_shell(&opts, &|| {
+            if cancel.load(Ordering::SeqCst) {
+                Some(terminal::Stop::Cancelled)
+            } else if self.pause.is_paused() {
+                Some(terminal::Stop::Paused)
+            } else {
+                None
+            }
+        });
+        self.running
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .remove(&req.id);
+
+        let outcome = outcome.map_err(|e| ToolError::new(ErrorCode::Internal, &e))?;
+        match outcome.stopped {
+            Some(terminal::Stop::Paused) => {
+                return Err(ToolError::new(ErrorCode::Paused, "o app foi pausado; o comando foi interrompido"))
+            }
+            Some(terminal::Stop::Cancelled) => {
+                return Err(ToolError::new(ErrorCode::Cancelled, "request cancelado; o comando foi interrompido"))
+            }
+            None => {}
+        }
+        Ok(outcome.to_json(&command, &cwd))
+    }
+
+    /// Como `confirm`, mas SEM cortar o texto: quem aprova precisa ver o
+    /// comando inteiro. Comando grande demais para conferir é recusado.
+    fn confirm_full(
+        &self,
+        action: ConfirmAction,
+        target: &str,
+        req: &IncomingRequest,
+    ) -> Result<(), ToolError> {
+        if target.chars().count() > MAX_CONFIRMABLE_COMMAND {
+            return Err(invalid(
+                "comando grande demais para o usuário conferir na tela; grave um script e rode o script",
+            ));
+        }
+        let request = ConfirmRequest {
+            action,
+            target: target.to_string(),
+            requester: req.requester.clone(),
+        };
+        if self.confirmer.confirm(&request) {
+            Ok(())
+        } else {
+            Err(ToolError::new(
+                ErrorCode::UserDeclined,
+                "o usuário não aprovou o comando",
+            ))
         }
     }
 
@@ -1225,6 +1532,10 @@ mod tests {
             "file_read",
             "file_write",
             "file_list",
+            "file_move",
+            "file_mkdir",
+            "file_delete",
+            "terminal",
             "local_run",
         ] {
             assert_eq!(code(call(&f, tool, json!({}))), ErrorCode::Paused, "{tool}");
@@ -2154,5 +2465,296 @@ mod tests {
         let log = f.log.tail(20).unwrap().join("\n");
         assert!(log.contains("tool=browser_type"));
         assert!(!log.contains("SEGREDO"));
+    }
+
+    // ----- terminal -----
+
+    fn terminal_on(f: &Fixture, mode: TerminalMode) {
+        f.dispatcher.set_terminal(TerminalSettings {
+            enabled: true,
+            mode,
+            default_timeout_secs: 20,
+            max_timeout_secs: 60,
+        });
+    }
+
+    fn term(f: &Fixture, command: &str) -> ToolResult {
+        call(f, "terminal", json!({ "command": command }))
+    }
+
+    #[test]
+    fn terminal_is_off_by_default_with_a_clear_error() {
+        let f = fixture();
+        assert_eq!(f.dispatcher.terminal_settings(), TerminalSettings::default());
+        assert!(!TerminalSettings::default().enabled);
+        let err = term(&f, "echo oi").unwrap_err();
+        assert_eq!(err.code, ErrorCode::PermissionDenied);
+        assert!(err.message.contains("terminal desligado no app"));
+        assert!(f.confirmer.seen.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn terminal_validates_params_before_anything_runs() {
+        let f = fixture();
+        terminal_on(&f, TerminalMode::Run);
+        for params in [
+            json!({}),
+            json!({ "command": "" }),
+            json!({ "command": "   " }),
+            json!({ "command": "echo a\0b" }),
+            json!({ "command": "echo", "extra": 1 }),
+            json!({ "command": "echo", "timeout_secs": 0 }),
+            json!({ "command": "echo", "timeout_secs": 61 }),
+            json!({ "command": "echo", "cwd": "relativo" }),
+            json!({ "command": "x".repeat(terminal::MAX_COMMAND_BYTES + 1) }),
+        ] {
+            assert_eq!(
+                code(call(&f, "terminal", params.clone())),
+                ErrorCode::InvalidParams,
+                "{params}"
+            );
+        }
+        let missing = f.root.join("nao-existe").to_string_lossy().into_owned();
+        assert_eq!(
+            code(call(&f, "terminal", json!({ "command": "echo", "cwd": missing }))),
+            ErrorCode::NotFound
+        );
+        let file = f.root.join("arq.txt");
+        fs::write(&file, "x").unwrap();
+        assert_eq!(
+            code(call(
+                &f,
+                "terminal",
+                json!({ "command": "echo", "cwd": file.to_string_lossy() })
+            )),
+            ErrorCode::NotADirectory
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn terminal_ask_mode_shows_exact_command_and_runs_when_approved() {
+        let f = fixture_with(true);
+        terminal_on(&f, TerminalMode::Ask);
+        let out = term(&f, "echo ola").unwrap();
+        assert_eq!(out["stdout"].as_str().unwrap().trim(), "ola");
+        assert_eq!(out["exit_code"], 0);
+        assert_eq!(out["untrusted_content"], true);
+        let seen = f.confirmer.seen.lock().unwrap();
+        assert_eq!(seen.len(), 1);
+        assert_eq!(seen[0].action, ConfirmAction::TerminalCommand);
+        assert_eq!(seen[0].target, "echo ola");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn terminal_ask_mode_denied_by_user_runs_nothing() {
+        let f = fixture_with(false);
+        terminal_on(&f, TerminalMode::Ask);
+        let marker = f.root.join("rodou");
+        let cmd = format!("touch '{}'", marker.display());
+        assert_eq!(code(term(&f, &cmd)), ErrorCode::UserDeclined);
+        assert!(!marker.exists());
+        assert_eq!(f.confirmer.seen.lock().unwrap().len(), 1);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn terminal_run_mode_runs_free_commands_without_asking() {
+        let f = fixture_with(false);
+        terminal_on(&f, TerminalMode::Run);
+        let out = term(&f, "echo livre; echo erro >&2; exit 7").unwrap();
+        assert_eq!(out["stdout"].as_str().unwrap().trim(), "livre");
+        assert_eq!(out["stderr"].as_str().unwrap().trim(), "erro");
+        assert_eq!(out["exit_code"], 7);
+        assert!(f.confirmer.seen.lock().unwrap().is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn terminal_run_mode_still_asks_for_risky_commands() {
+        // `echo x | sh` cai em "sempre-pergunta" (pipe para shell) e é inócuo.
+        let f = fixture_with(false);
+        terminal_on(&f, TerminalMode::Run);
+        assert_eq!(code(term(&f, "echo x | sh")), ErrorCode::UserDeclined);
+        {
+            let seen = f.confirmer.seen.lock().unwrap();
+            assert_eq!(seen.len(), 1);
+            assert_eq!(seen[0].action, ConfirmAction::TerminalRisky);
+            assert!(seen[0].target.contains("echo x | sh"));
+            assert!(seen[0].target.contains("pipe"));
+        }
+        let g = fixture_with(true);
+        terminal_on(&g, TerminalMode::Run);
+        let out = term(&g, "echo x | sh").unwrap();
+        assert!(out["exit_code"].is_number());
+        assert_eq!(g.confirmer.seen.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn terminal_blocked_commands_never_run_or_ask_in_any_mode() {
+        // `mkfs.ext4 /dev/null` é bloqueado; se um bug deixasse passar, o pior
+        // que acontece é uma falha inofensiva do mkfs.
+        for mode in [TerminalMode::Ask, TerminalMode::Run] {
+            let f = fixture_with(true);
+            terminal_on(&f, mode);
+            let err = term(&f, "mkfs.ext4 /dev/null").unwrap_err();
+            assert_eq!(err.code, ErrorCode::PermissionDenied);
+            assert!(err.message.contains("bloqueado"), "{}", err.message);
+            assert!(f.confirmer.seen.lock().unwrap().is_empty());
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn terminal_timeout_returns_partial_output() {
+        let f = fixture();
+        terminal_on(&f, TerminalMode::Run);
+        let started = Instant::now();
+        let out = call(
+            &f,
+            "terminal",
+            json!({ "command": "echo parcial; sleep 30", "timeout_secs": 1 }),
+        )
+        .unwrap();
+        assert_eq!(out["timed_out"], true);
+        assert!(out["stdout"].as_str().unwrap().contains("parcial"));
+        assert!(started.elapsed() < Duration::from_secs(15));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn terminal_truncates_big_output_with_a_notice() {
+        let f = fixture();
+        terminal_on(&f, TerminalMode::Run);
+        let out = term(&f, "head -c 300000 /dev/zero | tr '\\0' 'a'").unwrap();
+        assert_eq!(out["truncated"], true);
+        let stdout = out["stdout"].as_str().unwrap();
+        assert!(stdout.contains("bytes omitidos"));
+        assert!(stdout.len() <= terminal::MAX_OUTPUT_BYTES + 200);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn terminal_uses_the_given_cwd() {
+        let f = fixture();
+        terminal_on(&f, TerminalMode::Run);
+        let canonical = f.root.canonicalize().unwrap();
+        let out = call(
+            &f,
+            "terminal",
+            json!({ "command": "pwd", "cwd": canonical.to_string_lossy() }),
+        )
+        .unwrap();
+        assert_eq!(
+            out["stdout"].as_str().unwrap().trim(),
+            canonical.to_string_lossy()
+        );
+        assert_eq!(out["cwd"], canonical.to_string_lossy().as_ref());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn terminal_is_interrupted_when_the_app_is_paused() {
+        let f = fixture();
+        terminal_on(&f, TerminalMode::Run);
+        let pause = f.pause.clone();
+        let started = Instant::now();
+        let result = thread::scope(|s| {
+            s.spawn(|| {
+                thread::sleep(Duration::from_millis(400));
+                pause.set_paused(true);
+            });
+            term(&f, "sleep 30")
+        });
+        assert_eq!(code(result), ErrorCode::Paused);
+        assert!(started.elapsed() < Duration::from_secs(15));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn terminal_is_interrupted_by_cancel_request() {
+        let f = fixture();
+        terminal_on(&f, TerminalMode::Run);
+        let started = Instant::now();
+        let result = thread::scope(|s| {
+            s.spawn(|| {
+                thread::sleep(Duration::from_millis(400));
+                f.dispatcher.cancel_request("req-test-0001");
+            });
+            term(&f, "sleep 30")
+        });
+        assert_eq!(code(result), ErrorCode::Cancelled);
+        assert!(started.elapsed() < Duration::from_secs(15));
+        // Depois de terminar, o registro de cancelamento fica vazio.
+        assert!(f.dispatcher.running.lock().unwrap().is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn terminal_log_has_command_and_summary_but_no_secret_or_output() {
+        let f = fixture();
+        terminal_on(&f, TerminalMode::Run);
+        let out = term(
+            &f,
+            "echo SAIDA-NAO-VAI-PRO-LOG; echo token=abc123VALORSECRETO >/dev/null",
+        )
+        .unwrap();
+        assert!(out["stdout"].as_str().unwrap().contains("SAIDA-NAO-VAI-PRO-LOG"));
+        let log = f.log.tail(20).unwrap().join("\n");
+        assert!(log.contains("tool=terminal"));
+        assert!(log.contains("echo "));
+        assert!(log.contains("ok exit=0"));
+        assert!(!log.contains("abc123VALORSECRETO"), "{log}");
+        // A saída do comando nunca vai para o log.
+        assert!(!log.contains("SAIDA-NAO-VAI-PRO-LOG\n"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn terminal_does_not_leak_app_environment() {
+        std::env::set_var("CORTEX_TOKEN_DO_TESTE_TERMINAL", "valor-do-token-123");
+        let f = fixture();
+        terminal_on(&f, TerminalMode::Run);
+        let out = term(&f, "env").unwrap();
+        assert!(!out["stdout"].as_str().unwrap().contains("valor-do-token-123"));
+    }
+
+    #[test]
+    fn terminal_command_too_big_to_review_is_refused_in_ask_mode() {
+        let f = fixture();
+        terminal_on(&f, TerminalMode::Ask);
+        let big = format!("echo {}", "a ".repeat(2000));
+        assert_eq!(code(term(&f, &big)), ErrorCode::InvalidParams);
+        assert!(f.confirmer.seen.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn visible_command_escapes_hidden_characters() {
+        assert_eq!(visible_command("echo a\nb\tc"), "echo a\nb\tc");
+        let shown = visible_command("echo \u{202e}oi");
+        assert!(shown.contains("\\u{202e}"));
+        assert!(!shown.contains('\u{202e}'));
+    }
+
+    #[test]
+    fn terminal_has_its_own_outer_timeout() {
+        let f = fixture();
+        terminal_on(&f, TerminalMode::Run);
+        let mut req = request("terminal", json!({ "command": "x", "timeout_secs": 600 }));
+        req.timeout_ms = 1_000;
+        assert_eq!(
+            f.dispatcher.outer_timeout(&req),
+            None.or(Some(Duration::from_secs(60 + TERMINAL_OUTER_EXTRA_SECS)))
+        );
+        req.params = json!({ "command": "x" });
+        assert_eq!(
+            f.dispatcher.outer_timeout(&req),
+            Some(Duration::from_secs(20 + TERMINAL_OUTER_EXTRA_SECS))
+        );
+        assert_eq!(
+            f.dispatcher.outer_timeout(&request("file_read", json!({}))),
+            None
+        );
     }
 }

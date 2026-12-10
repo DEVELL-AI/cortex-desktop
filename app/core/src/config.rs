@@ -84,6 +84,30 @@ pub struct AppConfig {
     /// Porta da ponte da extensão (só 127.0.0.1).
     #[serde(default = "default_bridge_port")]
     pub browser_bridge_port: u16,
+    /// Ferramenta de terminal (controle total). DESLIGADA por padrão.
+    #[serde(default)]
+    pub terminal_enabled: bool,
+    /// Modalidade do terminal: `"ask"` (avisa antes de cada comando) ou `"run"`.
+    #[serde(default = "default_terminal_mode")]
+    pub terminal_mode: String,
+    /// Timeout padrão de um comando, em segundos.
+    #[serde(default = "default_terminal_timeout")]
+    pub terminal_default_timeout_secs: u64,
+    /// Teto do timeout que o assistente pode pedir, em segundos.
+    #[serde(default = "default_terminal_max_timeout")]
+    pub terminal_max_timeout_secs: u64,
+}
+
+fn default_terminal_mode() -> String {
+    "ask".to_string()
+}
+
+fn default_terminal_timeout() -> u64 {
+    crate::terminal::DEFAULT_TIMEOUT_SECS
+}
+
+fn default_terminal_max_timeout() -> u64 {
+    crate::terminal::DEFAULT_MAX_TIMEOUT_SECS
 }
 
 /// Porta padrão da ponte da extensão do navegador.
@@ -109,7 +133,27 @@ impl Default for AppConfig {
             allow_all_apps: false,
             browser_bridge_enabled: true,
             browser_bridge_port: DEFAULT_BRIDGE_PORT,
+            terminal_enabled: false,
+            terminal_mode: default_terminal_mode(),
+            terminal_default_timeout_secs: default_terminal_timeout(),
+            terminal_max_timeout_secs: default_terminal_max_timeout(),
         }
+    }
+}
+
+impl AppConfig {
+    /// Valores do terminal dentro dos limites (arquivo editado à mão, por exemplo).
+    pub fn sanitize_terminal(&mut self) {
+        use crate::terminal::{MAX_TIMEOUT_SECS_LIMIT, MIN_TIMEOUT_SECS};
+        if self.terminal_mode != "run" {
+            self.terminal_mode = "ask".to_string();
+        }
+        self.terminal_max_timeout_secs = self
+            .terminal_max_timeout_secs
+            .clamp(10, MAX_TIMEOUT_SECS_LIMIT);
+        self.terminal_default_timeout_secs = self
+            .terminal_default_timeout_secs
+            .clamp(MIN_TIMEOUT_SECS, self.terminal_max_timeout_secs);
     }
 }
 
@@ -210,7 +254,11 @@ impl AppConfig {
     /// Lê a configuração; arquivo ausente devolve o padrão.
     pub fn load(path: &Path) -> Result<Self, ConfigError> {
         match fs::read_to_string(path) {
-            Ok(text) => Ok(serde_json::from_str(&text)?),
+            Ok(text) => {
+                let mut cfg: Self = serde_json::from_str(&text)?;
+                cfg.sanitize_terminal();
+                Ok(cfg)
+            }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
             Err(e) => Err(e.into()),
         }
@@ -286,9 +334,41 @@ mod tests {
             allow_all_apps: true,
             browser_bridge_enabled: false,
             browser_bridge_port: 50000,
+            terminal_enabled: true,
+            terminal_mode: "run".into(),
+            terminal_default_timeout_secs: 30,
+            terminal_max_timeout_secs: 600,
         };
         cfg.save(&path).unwrap();
         assert_eq!(AppConfig::load(&path).unwrap(), cfg);
+    }
+
+    #[test]
+    fn terminal_is_off_by_default_and_old_files_still_load() {
+        let cfg = AppConfig::default();
+        assert!(!cfg.terminal_enabled);
+        assert_eq!(cfg.terminal_mode, "ask");
+        assert_eq!(cfg.terminal_default_timeout_secs, 120);
+        let old: AppConfig = serde_json::from_str(r#"{"language":"pt-BR","folders":[]}"#).unwrap();
+        assert!(!old.terminal_enabled);
+        assert_eq!(old.terminal_mode, "ask");
+    }
+
+    #[test]
+    fn sanitize_terminal_clamps_values() {
+        let mut cfg = AppConfig {
+            terminal_mode: "qualquer".into(),
+            terminal_max_timeout_secs: 999_999,
+            terminal_default_timeout_secs: 0,
+            ..AppConfig::default()
+        };
+        cfg.sanitize_terminal();
+        assert_eq!(cfg.terminal_mode, "ask");
+        assert_eq!(cfg.terminal_max_timeout_secs, 7200);
+        assert_eq!(cfg.terminal_default_timeout_secs, 1);
+        cfg.terminal_mode = "run".into();
+        cfg.sanitize_terminal();
+        assert_eq!(cfg.terminal_mode, "run");
     }
 
     #[test]

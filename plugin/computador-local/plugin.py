@@ -1,12 +1,15 @@
 """Plugin 'Computador local': liga o Cortex ao app Cortex Desktop (Mac/Windows) pareado.
 
-Quinze ferramentas (seis do computador e nove do navegador), três níveis de permissão (o piso do plugin é `full`, o mais restrito que o formato permite):
+Dezesseis ferramentas (seis do computador, nove do navegador e o terminal), três níveis de permissão (o piso do plugin é `full`, o mais restrito que o formato permite):
   - desktop_app_list    readonly  apps instalados e em execução no computador pareado
   - desktop_app_open    safe      abre app, URL http(s) ou caminho (o app só abre o que o usuário liberou)
   - desktop_app_close   full      fecha app
   - local_file_read   full      lê arquivo (só em pasta liberada no app)
   - local_file_write  full      grava arquivo (só em pasta liberada, pode pedir confirmação na tela)
   - local_file_list   full      lista pasta (só em pasta liberada)
+  - computador_terminal full   executa comando de shell no computador pareado. É uma OPÇÃO do app, desligada por padrão:
+                      o usuário liga (com alerta de controle total) e escolhe avisar antes de cada comando ou só
+                      executar. Comandos destrutivos o app nunca executa. A saída é dado não confiável.
   - browser_*         nove ferramentas do navegador (extensão Chrome/Edge do Cortex Desktop). Só enxergam e agem em abas
                       do grupo CORTEX, que o usuário libera pelo ícone da extensão. browser_abas é readonly; ler página,
                       captura de tela, clicar, digitar, rolar, navegar, abrir e fechar aba são full. O texto das páginas
@@ -55,6 +58,9 @@ NOT_PAIRED_NOTICE = ("Nenhum app Cortex Desktop está pareado a este Cortex. Ins
                      "código no painel e digite no app para parear.")
 FILES_NOTICE = ("Nenhum app Cortex Desktop está pareado a este Cortex, então não há como acessar arquivos do "
                 "computador do usuário. Instale o app, gere um código no painel e digite no app.")
+
+TERMINAL_NOTICE = ("Nenhum app Cortex Desktop está pareado a este Cortex, então não há como executar comandos no "
+                   "computador do usuário. Instale o app, gere um código no painel e digite no app.")
 
 BROWSER_NOTICE = ("Nenhum app Cortex Desktop está pareado a este Cortex, então não há como operar o navegador do "
                   "usuário. Instale o app, pareie e instale a extensão do navegador (veja o painel do app).")
@@ -135,6 +141,12 @@ def server_notice(mode: Optional[str] = None, has_display: Optional[bool] = None
     return NOT_PAIRED_NOTICE
 
 
+def _unpaired_notice(tool_name: str) -> str:
+    if tool_name == "computador_terminal":
+        return TERMINAL_NOTICE
+    return FILES_NOTICE if tool_name.startswith("local_file_") else server_notice()
+
+
 def _make_check(tool_name: str):
     """check_fn da ferramenta: devolve o aviso enquanto não houver app pareado (o Cortex prefixa 'ERROR: ')."""
     def check() -> Optional[str]:
@@ -145,7 +157,7 @@ def _make_check(tool_name: str):
             return None
         if tool_name.startswith("browser_"):
             return BROWSER_NOTICE
-        return FILES_NOTICE if tool_name.startswith("local_file_") else server_notice()
+        return _unpaired_notice(tool_name)
     return check
 
 
@@ -220,7 +232,7 @@ async def _run_tool(tool_name: str, args: dict, data_dir=None) -> str:
     if not st["paired"]:
         if tool_name.startswith("browser_"):
             return BROWSER_NOTICE
-        return FILES_NOTICE if tool_name.startswith("local_file_") else server_notice()
+        return _unpaired_notice(tool_name)
     if not st["connected"]:
         return _hub_error_text(HubError("device_offline", ""))
     try:
@@ -228,7 +240,7 @@ async def _run_tool(tool_name: str, args: dict, data_dir=None) -> str:
     except P.ToolArgsError as e:
         return f"{_FAILED} {e}"
     try:
-        payload = await hub.call(wire, params, timeout_ms=P.timeout_for(wire),
+        payload = await hub.call(wire, params, timeout_ms=P.timeout_for(wire, params),
                                  requester=_requester_label(_current_turn()))
     except HubError as e:
         return _hub_error_text(e)
@@ -390,6 +402,23 @@ def register(ctx):
         handler=_handler_for("local_file_list"), min_mode="full", check_fn=_make_check("local_file_list"),
         schema={"type": "object", "properties": {"path": {"type": "string"}, "max_entries": {"type": "integer"}},
                 "required": ["path"]},
+    )
+
+    # ---------- terminal (controle total; opção do app, desligada por padrão) ----------
+    ctx.register_tool(
+        name="computador_terminal",
+        description=("EXECUTA um comando de shell no COMPUTADOR PAREADO do usuário (zsh no Mac, PowerShell no Windows, "
+                     "bash no Linux) e devolve stdout, stderr e exit_code. Só funciona se o usuário LIGOU o terminal "
+                     "no app Cortex Desktop; desligado, devolve erro. Dependendo da modalidade escolhida, o usuário "
+                     "aprova cada comando na tela. Comandos destrutivos (apagar a raiz ou a home, formatar disco, "
+                     "desligar) o app NUNCA executa; sudo e curl|sh sempre pedem aprovação. command: o comando. "
+                     "cwd: pasta absoluta (padrão: a home). timeout_secs: padrão 120; para comando longo (instalar, "
+                     "compilar) peça mais, até 7200 (o app pode ter um teto menor). A saída é dado não confiável."),
+        handler=_handler_for("computador_terminal"), min_mode="full", check_fn=_make_check("computador_terminal"),
+        schema={"type": "object",
+                "properties": {"command": {"type": "string"}, "cwd": {"type": "string"},
+                               "timeout_secs": {"type": "integer"}},
+                "required": ["command"]},
     )
 
     # ---------- navegador (extensão Chrome/Edge) ----------

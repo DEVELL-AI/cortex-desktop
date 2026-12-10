@@ -108,6 +108,10 @@ pub fn pause_verdict(tool: Tool, effect: Effect) -> PauseVerdict {
         // Só ferramentas que mudam o computador têm o caso "aplicado".
         (
             Tool::FileWrite
+            | Tool::FileMove
+            | Tool::FileMkdir
+            | Tool::FileDelete
+            | Tool::Terminal
             | Tool::AppOpen
             | Tool::AppClose
             | Tool::BrowserClick

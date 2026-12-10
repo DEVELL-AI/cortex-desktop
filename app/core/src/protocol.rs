@@ -60,6 +60,11 @@ pub enum Tool {
     BrowserOpen,
     BrowserScreenshot,
     BrowserClose,
+    FileMove,
+    FileMkdir,
+    FileDelete,
+    /// Comando de shell no computador do usuário (opção do app, desligada por padrão).
+    Terminal,
 }
 
 impl Tool {
@@ -80,6 +85,10 @@ impl Tool {
             Tool::BrowserOpen => "browser_open",
             Tool::BrowserScreenshot => "browser_screenshot",
             Tool::BrowserClose => "browser_close",
+            Tool::FileMove => "file_move",
+            Tool::FileMkdir => "file_mkdir",
+            Tool::FileDelete => "file_delete",
+            Tool::Terminal => "terminal",
         }
     }
 
@@ -121,6 +130,10 @@ impl Tool {
             "browser_open" => Tool::BrowserOpen,
             "browser_screenshot" => Tool::BrowserScreenshot,
             "browser_close" => Tool::BrowserClose,
+            "file_move" => Tool::FileMove,
+            "file_mkdir" => Tool::FileMkdir,
+            "file_delete" => Tool::FileDelete,
+            "terminal" => Tool::Terminal,
             _ => return None,
         })
     }
@@ -668,6 +681,10 @@ mod tests {
             Tool::BrowserOpen,
             Tool::BrowserScreenshot,
             Tool::BrowserClose,
+            Tool::FileMove,
+            Tool::FileMkdir,
+            Tool::FileDelete,
+            Tool::Terminal,
         ] {
             assert_eq!(Tool::parse(tool.as_str()), Some(tool));
             assert_eq!(tool.is_browser(), tool.as_str().starts_with("browser_"));

@@ -371,7 +371,7 @@ class DeviceHub:
         conn = self._conn
         if conn is None or conn.closing:
             raise HubError("device_offline", "nenhum app Cortex Desktop conectado")
-        timeout_ms = max(P.MIN_TIMEOUT_MS, min(int(timeout_ms), P.MAX_TIMEOUT_MS))
+        timeout_ms = max(P.MIN_TIMEOUT_MS, min(int(timeout_ms), P.max_timeout_for(wire_tool)))
         target = P.target_of(wire_tool, params)
         outcome: Dict[str, Any] = {"source": "server", "at": self._iso(), "tool": wire_tool,
                                    "requester": requester[:80], "target": target,

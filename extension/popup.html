@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <title>Cortex Navegador</title>
+  <style>
+    body { font: 13px system-ui, sans-serif; width: 320px; margin: 0; padding: 14px; color: #1f2937; }
+    h1 { font-size: 15px; margin: 0 0 8px; }
+    .estado { padding: 6px 8px; border-radius: 6px; background: #fef3c7; margin-bottom: 10px; }
+    .estado.ok { background: #dcfce7; }
+    label { display: block; margin: 8px 0 3px; font-weight: 600; }
+    input { width: 100%; box-sizing: border-box; padding: 6px; font: inherit; }
+    button { margin-top: 8px; padding: 7px 10px; font: inherit; cursor: pointer; }
+    button.principal { background: #6d28d9; color: #fff; border: 0; border-radius: 6px; }
+    .aviso { background: #fee2e2; border: 1px solid #fca5a5; padding: 8px; border-radius: 6px; margin-top: 10px; }
+    .peq { color: #6b7280; font-size: 12px; margin-top: 8px; }
+    .oculto { display: none; }
+  </style>
+</head>
+<body>
+  <h1>Cortex Navegador</h1>
+  <div id="estado" class="estado">...</div>
+
+  <div id="bloco-codigo">
+    <label for="codigo">Código da extensão</label>
+    <input id="codigo" type="password" autocomplete="off" spellcheck="false"
+           placeholder="Cole o código do app Cortex Desktop" />
+    <label for="porta">Porta do app</label>
+    <input id="porta" type="number" min="1024" max="65535" value="47891" />
+    <button id="salvar" type="button">Salvar e conectar</button>
+  </div>
+
+  <div id="bloco-aba">
+    <button id="liberar" class="principal" type="button">Liberar esta aba para o Cortex</button>
+    <button id="tirar" type="button" class="oculto">Tirar esta aba do grupo CORTEX</button>
+    <div id="aviso" class="aviso oculto">
+      <strong id="aviso-titulo"></strong>
+      <div>O Cortex poderá ler e agir nesta aba. Continue só se for isso mesmo que você quer.</div>
+      <button id="aviso-sim" type="button">Liberar mesmo assim</button>
+      <button id="aviso-nao" type="button">Cancelar</button>
+    </div>
+  </div>
+  <p id="msg" class="peq"></p>
+  <p class="peq">O Cortex só enxerga as abas do grupo CORTEX. Tirar a aba do grupo, ou fechá-la, encerra o acesso na hora.</p>
+  <script src="logic.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>

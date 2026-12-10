@@ -356,8 +356,18 @@ mod tests {
         assert!(allowed.allow_all());
         assert!(allowed.is_allowed("Calculator"));
         assert!(allowed.is_allowed("Google Chrome.app"));
-        for bloqueado in ["Terminal", "TERMINAL.app", "Passwords", "System Settings", "Cortex Desktop", "Tabby"] {
-            assert!(!allowed.is_allowed(bloqueado), "{bloqueado} deveria ficar bloqueado");
+        for bloqueado in [
+            "Terminal",
+            "TERMINAL.app",
+            "Passwords",
+            "System Settings",
+            "Cortex Desktop",
+            "Tabby",
+        ] {
+            assert!(
+                !allowed.is_allowed(bloqueado),
+                "{bloqueado} deveria ficar bloqueado"
+            );
         }
         assert!(!allowed.is_allowed("../etc"));
         assert!(!allowed.is_allowed(""));

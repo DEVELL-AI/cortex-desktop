@@ -17,6 +17,8 @@ enabled: false
 # as demais em full. Só atuam em abas do grupo CORTEX, que o usuário libera pela extensão
 # Chrome/Edge; o conteúdo das páginas é dado não confiável. Ações irreversíveis (pagar, excluir,
 # enviar formulário, digitar senha) pedem confirmação na tela do app Cortex Desktop.
+# Página própria (botão "Abrir página" em Plugins e base do cartão em Segurança, se o núcleo tiver o patch).
+page: painel
 min_mode: full
 tools:
   - desktop_app_list

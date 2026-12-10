@@ -535,3 +535,10 @@ def test_painel_offers_the_app_free_option_and_never_uses_innerhtml_for_device_d
     assert "Opção sem app" in html and "extensão" in html.lower() and "navegador" in html
     assert "innerHTML" not in html
     assert "—" not in html
+
+
+def test_painel_has_embed_mode_action_log_and_unpair_button(plugin, ctx):
+    html = ctx.routes["painel"][0](None, ctx)
+    assert "embed" in html and "'log'" in html and "Registro de ações" in html
+    assert "Desparear" in html and "Pareado desde" in html
+    assert "innerHTML" not in html and "—" not in html

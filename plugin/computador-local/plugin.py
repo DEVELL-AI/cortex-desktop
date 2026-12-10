@@ -307,14 +307,19 @@ button.sec{background:#e5e8ee;color:#1c2330}button.peq{font-size:13px;padding:6p
 .disp{display:flex;align-items:center;justify-content:space-between;border:1px solid #e5e8ee;border-radius:10px;padding:10px 12px;margin:8px 0}
 .tag{font-size:12px;background:#eef0f4;border-radius:6px;padding:2px 8px;margin-right:6px}
 .dica{background:#f1f5ff;border-radius:10px;padding:12px 14px;font-size:14px;color:#1c2330}
+.log{border:1px solid #e5e8ee;border-radius:10px;max-height:260px;overflow:auto;font-size:13px}
+.log div{padding:6px 10px;border-bottom:1px solid #eef0f4;word-break:break-all}.log div:last-child{border-bottom:0}
+.emb body{background:transparent;padding:0;display:block}.emb .card{box-shadow:none;border-radius:0;padding:4px;max-width:none}
+.emb .so-full{display:none}
 </style></head><body><div class="card">
-<h1>Computador local</h1><p>Pareie este Cortex com o seu computador. Há duas formas, que podem coexistir.</p>
+<h1 class="so-full">Computador local</h1><p class="so-full">Pareie este Cortex com o seu computador. Há duas formas, que podem coexistir.</p>
 <button id="gerar">Gerar código de pareamento</button>
 <div id="codigo"></div><div id="info"></div>
 <p style="margin-top:14px">Endereço do servidor: <code id="end"></code> (a extensão aceita também <code id="base"></code>). O código vale uma vez.</p>
 <h2>Dispositivos</h2><div id="lista"></div><div id="st"></div>
-<h2>Duas formas de usar</h2>
-<div class="dica"><b>Com o app Cortex Desktop</b> (Mac ou Windows): arquivos, apps, terminal e navegador. No app, informe o
+<h2>Registro de ações</h2><div id="log" class="log"></div>
+<h2 class="so-full">Duas formas de usar</h2>
+<div class="dica so-full"><b>Com o app Cortex Desktop</b> (Mac ou Windows): arquivos, apps, terminal e navegador. No app, informe o
 endereço acima e digite o código.<br><br>
 <b>Opção sem app: instale só a extensão.</b> Instale a extensão Cortex Navegador (Chrome ou Edge), abra o ícone, escolha
 &quot;Conectar direto ao servidor&quot;, informe o endereço e digite o código. Ela oferece apenas as ferramentas do
@@ -322,6 +327,14 @@ navegador, nas abas do grupo CORTEX. Se o app e a extensão estiverem conectados
 </div>
 <script>
 const base='/ext/computador-local/';
+if(new URLSearchParams(location.search).get('embed')==='1')document.documentElement.classList.add('emb');
+function altura(){try{parent.postMessage({tipo:'computador-local-altura',h:document.documentElement.scrollHeight},location.origin)}catch(e){}}
+function quando(v){if(!v)return '';const d=new Date(typeof v==='number'?v*1000:v);return isNaN(d)?'':d.toLocaleString('pt-BR')}
+async function registro(){try{const r=await(await fetch(base+'log')).json();const box=document.getElementById('log');box.textContent='';
+ const es=(r.ok&&r.entries||[]).slice().reverse().slice(0,50);
+ if(!es.length){box.appendChild(el('div','','Nenhuma ação registrada ainda.'));return}
+ for(const e of es){const row=el('div',e.outcome==='ok'?'':'no',[quando(e.at),e.source==='extension'?'extensão':(e.source==='server'?'servidor':'app'),e.tool,e.target,e.requester,e.outcome==='ok'?'ok':('erro'+(e.error_code?' '+e.error_code:''))].filter(Boolean).join(' · '));box.appendChild(row)}
+ }catch(e){}}
 document.getElementById('end').textContent='wss://'+location.host+'/desktop';
 document.getElementById('base').textContent=location.origin;
 let t=null;
@@ -340,12 +353,13 @@ async function status(){try{const r=await(await fetch(base+'status')).json();
   const row=el('div','disp'),left=el('div');
   left.appendChild(el('span','tag',kind==='browser'?'navegador':'app'));
   left.appendChild(el('b','',(d.device&&d.device.name)||NOMES[kind]));
+  const desde=quando(d.device&&d.device.paired_at);if(desde)left.appendChild(el('div','','Pareado desde '+desde));
   left.appendChild(el('div',d.connected?'ok':'no',(d.connected?'Conectado agora':'Fora do ar agora')+(d.connected&&d.paused?' (pausado)':'')));
-  const b=el('button','sec peq','Revogar');b.onclick=()=>revogar(kind);
+  const b=el('button','sec peq','Desparear');b.onclick=()=>revogar(kind);
   row.appendChild(left);row.appendChild(b);lista.appendChild(row);}
  if(!n)lista.appendChild(el('p','','Nenhum dispositivo pareado.'));
  if(r.browser_route&&r.browser_route!=='none')st.appendChild(el('div','','Ferramentas do navegador servidas por: '+(r.browser_route==='app'?'app Cortex Desktop':'extensão direta')));
- }catch(e){}}
+ }catch(e){}altura();}
 document.getElementById('gerar').onclick=async()=>{
  const b=document.getElementById('gerar');b.disabled=true;
  try{const r=await(await fetch(base+'pair',{method:'POST',credentials:'include'})).json();
@@ -355,7 +369,7 @@ document.getElementById('gerar').onclick=async()=>{
     document.getElementById('info').textContent='Vale por mais '+Math.floor(s/60)+'min '+String(s%60).padStart(2,'0')+'s, uso único';s--};upd();t=setInterval(upd,1000);}
  }catch(e){document.getElementById('info').textContent='Falha ao gerar o código.'}
  b.disabled=false;status();};
-status();setInterval(status,5000);
+status();registro();setInterval(status,5000);setInterval(registro,10000);
 </script></body></html>"""
 
 

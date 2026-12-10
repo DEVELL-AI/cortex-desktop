@@ -26,6 +26,21 @@ const TEXTOS = {
     autostart: "Abrir o Cortex Desktop ao ligar o computador",
     autostart_hint:
       "Fechar a janela nao encerra o app: ele fica na barra superior, onde existe Encerrar de vez.",
+    sec_browser: "Extensao do navegador",
+    browser_hint:
+      "Deixa o Cortex operar as abas do grupo CORTEX no seu Chrome ou Edge. Instale a extensao, cole o codigo abaixo uma vez e clique no icone dela na aba que quiser liberar.",
+    ext_connected: "extensao conectada",
+    ext_connected_tabs: "extensao conectada, abas no grupo CORTEX: ",
+    ext_waiting: "extensao nao conectada: clique no icone dela e cole o codigo",
+    ext_off: "extensao desligada",
+    ext_port_error: "nao foi possivel abrir a porta local: ",
+    copy: "Copiar",
+    copied: "Copiado",
+    regenerate: "Gerar novo",
+    confirm_regenerate:
+      "Gerar um codigo novo desconecta a extensao atual. Voce precisara colar o codigo novo no icone dela. Continuar?",
+    browser_enabled: "Permitir a extensao do navegador",
+    save_port: "Salvar porta",
     sec_log: "Registro local",
     refresh: "Atualizar",
     pause_hint:
@@ -82,6 +97,21 @@ const TEXTOS = {
     autostart: "Open Cortex Desktop when the computer starts",
     autostart_hint:
       "Closing the window does not quit the app: it stays in the menu bar, where Quit for good lives.",
+    sec_browser: "Browser extension",
+    browser_hint:
+      "Lets Cortex operate the tabs in the CORTEX group of your Chrome or Edge. Install the extension, paste the code below once, and click its icon on the tab you want to share.",
+    ext_connected: "extension connected",
+    ext_connected_tabs: "extension connected, tabs in the CORTEX group: ",
+    ext_waiting: "extension not connected: click its icon and paste the code",
+    ext_off: "extension turned off",
+    ext_port_error: "could not open the local port: ",
+    copy: "Copy",
+    copied: "Copied",
+    regenerate: "Generate new",
+    confirm_regenerate:
+      "Generating a new code disconnects the current extension. You will need to paste the new code in its icon. Continue?",
+    browser_enabled: "Allow the browser extension",
+    save_port: "Save port",
     sec_log: "Local log",
     refresh: "Refresh",
     pause_hint:

@@ -113,8 +113,40 @@ function pintar(snap) {
   mostrar("vazio-apps", apps.length === 0 && !snap.allow_all_apps);
   $("liberar-todos").checked = !!snap.allow_all_apps;
 
+  pintarNavegador(snap.browser);
+
   // Registro
   $("log").textContent = (snap.log || []).join("\n");
+}
+
+/** Estado da extensao do navegador (so mostra; as regras ficam no Rust). */
+function pintarNavegador(b) {
+  if (!b) {
+    return;
+  }
+  const pilula = $("pilula-extensao");
+  pilula.className = "pilula";
+  let chave = "ext_waiting";
+  if (!b.enabled) {
+    chave = "ext_off";
+  } else if (b.connected) {
+    chave = "ext_connected";
+    pilula.classList.add("ok");
+  }
+  pilula.textContent = texto(idioma, chave);
+  let detalhe = "";
+  if (b.enabled && b.connected && typeof b.tabs === "number") {
+    detalhe = texto(idioma, "ext_connected_tabs") + b.tabs;
+  }
+  $("texto-extensao").textContent = detalhe;
+  $("codigo-extensao").value = b.code || "";
+  const falha = $("erro-extensao");
+  falha.textContent = b.error ? texto(idioma, "ext_port_error") + b.error : "";
+  falha.classList.toggle("oculto", !b.error);
+  if (document.activeElement !== $("ponte-porta")) {
+    $("ponte-porta").value = b.port;
+  }
+  $("ponte-ligada").checked = !!b.enabled;
 }
 
 async function recarregar() {
@@ -227,10 +259,41 @@ function ligarEventos() {
 
   $("atualizar-log").addEventListener("click", recarregar);
 
+  $("copiar-codigo").addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText($("codigo-extensao").value);
+      $("copiar-codigo").textContent = texto(idioma, "copied");
+      setTimeout(() => {
+        $("copiar-codigo").textContent = texto(idioma, "copy");
+      }, 1500);
+    } catch (e) {
+      $("codigo-extensao").select();
+    }
+  });
+  $("gerar-codigo").addEventListener("click", async () => {
+    if (!window.confirm(texto(idioma, "confirm_regenerate"))) {
+      return;
+    }
+    await acao(invoke("regenerate_ext_code"));
+  });
+  const salvarPonte = () =>
+    acao(
+      invoke("set_browser_bridge", {
+        enabled: $("ponte-ligada").checked,
+        port: parseInt($("ponte-porta").value, 10) || 0,
+      }),
+    );
+  $("ponte-ligada").addEventListener("change", salvarPonte);
+  $("salvar-porta").addEventListener("click", salvarPonte);
+
   // A bandeja e a conexao avisam quando o estado muda.
   const pararStatus = ouvir("status", recarregar);
   if (pararStatus) {
     cancelarEscutas.push(pararStatus);
+  }
+  const pararNavegador = ouvir("browser_status", recarregar);
+  if (pararNavegador) {
+    cancelarEscutas.push(pararNavegador);
   }
   const pararLog = ouvir("abrir-registro", () => {
     $("sec-log").scrollIntoView({ behavior: "smooth" });

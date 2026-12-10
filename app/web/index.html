@@ -128,6 +128,32 @@
         </p>
       </section>
 
+      <!-- Extensao do navegador -->
+      <section id="sec-navegador">
+        <h2 data-i18n="sec_browser">Extensao do navegador</h2>
+        <p class="vazio" data-i18n="browser_hint">
+          Deixa o Cortex operar as abas do grupo CORTEX no seu Chrome ou Edge. Instale a extensao, cole o codigo abaixo uma vez e clique no icone dela na aba que quiser liberar.
+        </p>
+        <div class="linha">
+          <span id="pilula-extensao" class="pilula">-</span>
+          <span id="texto-extensao" class="vazio"></span>
+        </div>
+        <div class="linha" style="margin-top: 10px">
+          <input id="codigo-extensao" type="text" readonly spellcheck="false" />
+          <button id="copiar-codigo" type="button" data-i18n="copy">Copiar</button>
+          <button id="gerar-codigo" type="button" data-i18n="regenerate">Gerar novo</button>
+        </div>
+        <p id="erro-extensao" class="aviso oculto"></p>
+        <div class="linha" style="margin-top: 10px">
+          <label style="display:flex;gap:8px;align-items:center">
+            <input id="ponte-ligada" type="checkbox" />
+            <span data-i18n="browser_enabled">Permitir a extensao do navegador</span>
+          </label>
+          <input id="ponte-porta" type="number" min="1024" max="65535" style="max-width: 110px" />
+          <button id="salvar-porta" type="button" data-i18n="save_port">Salvar porta</button>
+        </div>
+      </section>
+
       <!-- Registro local -->
       <section id="sec-log">
         <h2 data-i18n="sec_log">Registro local</h2>

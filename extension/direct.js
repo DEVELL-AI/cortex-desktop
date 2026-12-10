@@ -7,7 +7,7 @@
   const VERSAO_PROTOCOLO = 1;
   const SUBPROTOCOLO = "cortex-desktop.v1";
   const CAMINHO = "/desktop";
-  const SERVIDOR_PADRAO = "https://cortex.loginx.tech";
+  const SERVIDOR_PADRAO = ""; // sem servidor fixo: cada ambiente (Cortex, Wash, Jarvis, Yaya...) tem o seu endereço
   const MAX_QUADRO_BYTES = 2 * 1024 * 1024;
   const VALIDADE_CONFIRMACAO_MS = 120000;
   const MAX_CONFIRMACOES = 8;

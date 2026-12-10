@@ -16,7 +16,7 @@
       const local = u.hostname === "localhost" || u.hostname === "127.0.0.1";
       if (u.protocol !== "https:" && !(local && u.protocol === "http:")) return null;
       if (u.username || u.password) return null;
-      return u.origin + CAMINHO_CHAT;
+      return u.origin + u.pathname.replace(/\/+$/, "") + CAMINHO_CHAT;
     } catch (e) {
       return null;
     }

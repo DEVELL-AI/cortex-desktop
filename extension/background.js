@@ -728,7 +728,7 @@ chrome.runtime.onMessage.addListener((msg, sender, responder) => {
         if (!codigo) throw new Error("Código inválido. Use o formato XXXX-XXXX do painel do Cortex.");
         // A permissão opcional do servidor já foi pedida no popup (gesto do usuário).
         await fecharDireto();
-        await chrome.storage.local.set({ servidor: alvo.origem, modoConexao: "direto" });
+        await chrome.storage.local.set({ servidor: alvo.base, modoConexao: "direto" });
         await chrome.storage.local.remove("tokenDireto");
         await chrome.storage.session.set({ codigoDireto: codigo });
         maq.desligar();

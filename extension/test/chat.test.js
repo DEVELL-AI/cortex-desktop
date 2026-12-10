@@ -83,10 +83,10 @@ test("simulação: eventos no formato do servidor e aviso de aba fora do grupo",
   assert.ok(C.simularEventos("abra o site", ctx).some((e) => e.dados.nome === "browser_abrir_aba"));
 });
 
-test("manifest 0.3.1: side_panel, permissão e arquivos existem", () => {
+test("manifest 0.3.2: side_panel, permissão e arquivos existem", () => {
   const dir = path.join(__dirname, "..");
   const m = JSON.parse(fs.readFileSync(path.join(dir, "manifest.json"), "utf8"));
-  assert.equal(m.version, "0.3.1");
+  assert.equal(m.version, "0.3.2");
   assert.ok(m.permissions.includes("sidePanel"));
   assert.equal(m.side_panel.default_path, "sidepanel.html");
   for (const f of ["sidepanel.html", "sidepanel.js", "sidepanel.css", "chat.js"]) assert.ok(fs.existsSync(path.join(dir, f)), f);

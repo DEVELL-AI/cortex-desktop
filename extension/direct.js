@@ -64,6 +64,7 @@
       ok: true,
       url: ws + "://" + u.host + caminho,
       origem: http + "://" + u.host,
+      base: http + "://" + u.host + caminho.slice(0, caminho.length - CAMINHO.length), // origem + prefixo (ex.: /_dispositivo/u1)
       padraoPermissao: http + "://" + u.hostname + "/*",
       host: u.hostname,
       seguro: !claro,

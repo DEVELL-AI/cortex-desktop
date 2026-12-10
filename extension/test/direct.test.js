@@ -203,3 +203,13 @@ test("pendentes.espiar não consome; pegar consome", () => {
   assert.ok(p.pegar(id));
   assert.equal(p.espiar(id), null);
 });
+
+test("servidor com prefixo de dispositivo mantém o caminho no websocket e no chat", () => {
+  const r = D.urlDoServidor("cortex.devell.com.br/_dispositivo/u1");
+  assert.equal(r.ok, true);
+  assert.equal(r.url, "wss://cortex.devell.com.br/_dispositivo/u1/desktop");
+  assert.equal(r.base, "https://cortex.devell.com.br/_dispositivo/u1");
+  const C = require("../chat.js");
+  assert.equal(C.urlDoChat(r.base), "https://cortex.devell.com.br/_dispositivo/u1/ext/computador-local/chat");
+  assert.equal(D.urlDoServidor("cortex.loginx.tech").base, "https://cortex.loginx.tech");
+});

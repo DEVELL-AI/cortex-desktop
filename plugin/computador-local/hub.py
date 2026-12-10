@@ -4,9 +4,14 @@ O servidor roda numa thread própria, com loop asyncio próprio, para não depen
 ferramentas (que rodam no loop do Cortex) chamam `DeviceHub.call`, que atravessa para o loop do servidor.
 
 Segurança resumida (detalhes em PROTOCOL.md):
-  - só quadros de texto JSON, até 2 MiB; conexão com cabeçalho Origin (navegador) é recusada;
+  - só quadros de texto JSON, até 2 MiB; conexão com cabeçalho Origin de página web é recusada (CSWSH). A única
+    origem aceita é a de uma EXTENSÃO (`chrome-extension://<id>`), que uma página web não consegue forjar, e só para
+    dispositivo `browser`;
   - o `hello` precisa chegar em 10 s; o token nunca vai na URL;
-  - uma conexão ativa por vez (um app pareado por usuário);
+  - uma conexão ativa por TIPO de dispositivo: o app "desktop" e a extensão "browser" convivem;
+  - roteamento das ferramentas browser_*: o app desktop tem precedência; a extensão direta atende quando o app não
+    está conectado ou o app responde `browser_not_connected` (a extensão dele está desligada). Pausado NUNCA cai
+    para a extensão. Ferramentas que não são browser_* só vão ao app: a extensão nunca as recebe;
   - heartbeat em JSON; 2 pings sem resposta derrubam a conexão;
   - app desconectado no meio de uma chamada: a chamada falha na hora, sem esperar o prazo.
 """
@@ -17,7 +22,7 @@ import collections
 import threading
 import time
 from http import HTTPStatus
-from typing import Any, Callable, Deque, Dict, Optional
+from typing import Any, Callable, Deque, Dict, Iterable, List, Optional
 
 from websockets.asyncio.server import serve
 from websockets.exceptions import ConnectionClosed
@@ -44,10 +49,13 @@ class HubError(Exception):
 class _Conn:
     """Estado de uma conexão autenticada. Só o loop do servidor mexe nele."""
 
-    def __init__(self, ws: Any, device_id: str, paused: bool):
+    def __init__(self, ws: Any, device_id: str, paused: bool, kind: str = P.DEFAULT_KIND,
+                 capabilities: Optional[tuple] = None):
         self.ws = ws
         self.device_id = device_id
         self.paused = paused
+        self.kind = kind
+        self.capabilities = tuple(capabilities) if capabilities is not None else tuple(P.tools_for_kind(kind))
         self.pending: Dict[str, "asyncio.Future[dict]"] = {}
         self.sem = asyncio.Semaphore(P.MAX_PENDING_PER_DEVICE)
         self.ping_ids: Deque[str] = collections.deque(maxlen=4)
@@ -65,7 +73,7 @@ class DeviceHub:
     def __init__(self, store: PairingStore, *, heartbeat_s: float = P.HEARTBEAT_INTERVAL_S,
                  hello_timeout_s: float = P.HELLO_TIMEOUT_S, missed_limit: int = 2,
                  trust_proxy: bool = False, log_size: int = 200, grace_s: float = P.SERVER_GRACE_S,
-                 clock: Callable[[], float] = time.time):
+                 clock: Callable[[], float] = time.time, allowed_extension_origins: Optional[Iterable[str]] = None):
         self.store = store
         self.grace_s = grace_s
         self.heartbeat_s = heartbeat_s
@@ -82,7 +90,15 @@ class DeviceHub:
         self._thread: Optional[threading.Thread] = None
         self._stop_evt: Optional[asyncio.Event] = None
         self._started = threading.Event()
-        self._conn: Optional[_Conn] = None
+        # Lista opcional de origens de extensão aceitas (ex. chrome-extension://<id>). Vazia: qualquer extensão
+        # pode TENTAR conectar, mas continua precisando de código de pareamento ou token válido.
+        self.allowed_extension_origins = frozenset(o.strip() for o in (allowed_extension_origins or ()) if o.strip())
+        self._conns: Dict[str, _Conn] = {}      # tipo de dispositivo -> conexão ativa
+
+    @property
+    def _conn(self) -> Optional[_Conn]:
+        """Conexão do app desktop (compatibilidade: o servidor nasceu com um único dispositivo)."""
+        return self._conns.get("desktop")
 
     # ============================================================
     # Ciclo de vida
@@ -146,12 +162,21 @@ class DeviceHub:
         server.close()
         await server.wait_closed()
 
+    def _process_request(self, connection: Any, request: Any):
+        """Recusa conexão de navegador: o app não manda Origin, uma página web manda (CSWSH).
+        Exceção: a origem de uma extensão (`chrome-extension://...`), que página web nenhuma consegue forjar."""
+        origin = request.headers.get("Origin")
+        if origin is None:
+            return None
+        if self.is_extension_origin(origin) and (
+                not self.allowed_extension_origins or origin in self.allowed_extension_origins):
+            return None
+        return connection.respond(HTTPStatus.FORBIDDEN, "origem não permitida\n")
+
     @staticmethod
-    def _process_request(connection: Any, request: Any):
-        """Recusa conexão de navegador: o app não manda Origin, uma página web manda (CSWSH)."""
-        if request.headers.get("Origin") is not None:
-            return connection.respond(HTTPStatus.FORBIDDEN, "origem não permitida\n")
-        return None
+    def is_extension_origin(origin: Optional[str]) -> bool:
+        return isinstance(origin, str) and origin.startswith("chrome-extension://") and len(origin) > 19 \
+            and "/" not in origin[19:]
 
     # ============================================================
     # Conexão
@@ -220,10 +245,18 @@ class DeviceHub:
             await self._fatal(ws, e.code, e.message, **e.extra)
             return None
         try:
+            ws_origin = ws.request.headers.get("Origin") if ws.request else None
+            if self.is_extension_origin(ws_origin) and hello["kind"] != "browser":
+                # Uma extensão só pode ser dispositivo "browser": nunca se passa pelo app (arquivos, terminal).
+                raise P.ProtocolError("bad_frame", "origem de extensão só pode ser dispositivo browser")
+        except P.ProtocolError as e:
+            await self._fatal(ws, e.code, e.message, **e.extra)
+            return None
+        try:
             if hello["method"] == "pairing_code":
-                res = self.store.redeem(hello["code"], origin, hello["device"])
+                res = self.store.redeem(hello["code"], origin, hello["device"], hello["kind"])
             else:
-                res = self.store.authenticate_token(hello["token"], origin)
+                res = self.store.authenticate_token(hello["token"], origin, hello["kind"])
         except PairingError as e:
             await self._fatal(ws, e.code, e.message, retry_after_s=e.retry_after_s)
             return None
@@ -233,19 +266,22 @@ class DeviceHub:
 
         device = res["device"]
         # Uma conexão por vez: a nova substitui a antiga. Se o pareamento trocou de dispositivo, a antiga é revogada.
-        old = self._conn
+        kind = hello["kind"]
+        old = self._conns.get(kind)
         if old is not None:
             if res.get("replaced_device_id") and res["replaced_device_id"] == old.device_id:
                 await self._send_revoked(old)
             else:
                 await self._kick(old, "replaced", "uma nova conexão deste dispositivo substituiu esta", 4009)
-        conn = _Conn(ws, device["device_id"], hello["paused"])
-        self._conn = conn
+        conn = _Conn(ws, device["device_id"], hello["paused"], kind, hello["capabilities"])
+        self._conns[kind] = conn
         payload: Dict[str, Any] = {
             "device_id": device["device_id"], "session_id": P.new_id(),
             "heartbeat_interval_s": max(5, int(self.heartbeat_s)),     # o schema exige de 5 a 120
             "limits": P.welcome_limits(),
         }
+        if kind != P.DEFAULT_KIND:
+            payload["kind"] = kind                # o app desktop antigo não vê campo novo
         if "token" in res:
             payload["token"] = res["token"]       # única vez que o token sai do servidor
         await conn.send(P.make("welcome", payload))
@@ -269,11 +305,12 @@ class DeviceHub:
 
     def _drop(self, conn: _Conn) -> None:
         """Tira a conexão e faz toda chamada pendente falhar na hora (app caiu no meio)."""
-        if self._conn is conn:
-            self._conn = None
+        if self._conns.get(conn.kind) is conn:
+            del self._conns[conn.kind]
+        what = "a extensão do navegador" if conn.kind == "browser" else "o app Cortex Desktop"
         for fut in list(conn.pending.values()):
             if not fut.done():
-                fut.set_exception(HubError("disconnected", "o app Cortex Desktop desconectou durante a chamada"))
+                fut.set_exception(HubError("disconnected", f"{what} desconectou durante a chamada"))
         conn.pending.clear()
 
     async def _serve_conn(self, conn: _Conn) -> None:
@@ -307,7 +344,7 @@ class DeviceHub:
             if msg["id"] in conn.ping_ids:
                 conn.awaiting_pong = False
                 conn.missed = 0
-                self.store.touch()
+                self.store.touch(conn.kind)
             if isinstance(payload.get("paused"), bool):
                 conn.paused = payload["paused"]
         elif kind == "event":
@@ -326,7 +363,7 @@ class DeviceHub:
                 conn.folders_count, conn.apps_count = max(0, f), max(0, a)
         elif name == "action_log":
             # Só campos conhecidos e curtos: o log do dashboard nunca guarda o que o app não deveria mandar.
-            entry = {"source": "app", "at": str(payload.get("at") or "")[:40],
+            entry = {"source": "extension" if conn.kind == "browser" else "app", "at": str(payload.get("at") or "")[:40],
                      "tool": str(payload.get("tool") or "")[:20],
                      "requester": P._clean(str(payload.get("requester") or ""), 80),
                      "target": P._clean(str(payload.get("target") or ""), 512),
@@ -367,13 +404,51 @@ class DeviceHub:
             fut.cancel()       # propaga o cancelamento: o loop do servidor manda `cancel` ao app
             raise
 
+    def _usable(self, kind: str, wire_tool: str) -> Optional[_Conn]:
+        conn = self._conns.get(kind)
+        if conn is None or conn.closing or wire_tool not in conn.capabilities:
+            return None
+        return conn
+
+    def route_for(self, wire_tool: str) -> str:
+        """Quem atende a ferramenta agora: "app", "extension" ou "none" (precedência em PROTOCOL.md, seção 13)."""
+        if P.is_browser_tool(wire_tool):
+            if self._usable("desktop", wire_tool) is not None:
+                return "app"
+            return "extension" if self._usable("browser", wire_tool) is not None else "none"
+        return "app" if self._usable("desktop", wire_tool) is not None else "none"
+
     async def _call(self, wire_tool: str, params: dict, timeout_ms: int, requester: str) -> dict:
-        conn = self._conn
-        if conn is None or conn.closing:
-            raise HubError("device_offline", "nenhum app Cortex Desktop conectado")
+        if not P.is_browser_tool(wire_tool):
+            conn = self._usable("desktop", wire_tool)
+            if conn is None:
+                browser = self._conns.get("browser")
+                if browser is not None and not browser.closing:
+                    # A extensão direta só oferece browser_*: erro claro, nada é enviado a ela.
+                    raise HubError("unsupported_by_device", "só a extensão do navegador está conectada, e ela não "
+                                   "executa esta ferramenta; é preciso o app Cortex Desktop")
+                raise HubError("device_offline", "nenhum app Cortex Desktop conectado")
+            return await self._call_on(conn, wire_tool, params, timeout_ms, requester)
+        app, ext = self._usable("desktop", wire_tool), self._usable("browser", wire_tool)
+        if app is None and ext is None:
+            raise HubError("device_offline", "nem o app Cortex Desktop nem a extensão do navegador estão conectados")
+        if app is None:
+            return await self._call_on(ext, wire_tool, params, timeout_ms, requester)
+        res = await self._call_on(app, wire_tool, params, timeout_ms, requester)
+        # O app responde `browser_not_connected` ANTES de agir (a extensão dele está desligada): repetir na extensão
+        # direta não duplica ação. `paused` e qualquer outro erro NÃO caem para a extensão (pausa é decisão do usuário).
+        if ext is not None and not res["ok"] and res["error"]["code"] == "browser_not_connected":
+            return await self._call_on(ext, wire_tool, params, timeout_ms, requester)
+        return res
+
+    async def _call_on(self, conn: _Conn, wire_tool: str, params: dict, timeout_ms: int, requester: str) -> dict:
+        if conn.closing:
+            raise HubError("device_offline", "dispositivo desconectando")
+        if wire_tool not in conn.capabilities or (conn.kind == "browser" and not P.is_browser_tool(wire_tool)):
+            raise HubError("unsupported_by_device", "este dispositivo não oferece essa ferramenta")
         timeout_ms = max(P.MIN_TIMEOUT_MS, min(int(timeout_ms), P.max_timeout_for(wire_tool)))
         target = P.target_of(wire_tool, params)
-        outcome: Dict[str, Any] = {"source": "server", "at": self._iso(), "tool": wire_tool,
+        outcome: Dict[str, Any] = {"source": "server", "at": self._iso(), "tool": wire_tool, "device": conn.kind,
                                    "requester": requester[:80], "target": target,
                                    "outcome": "error", "error_code": "cancelled"}   # vale se a chamada for cancelada
         try:
@@ -399,7 +474,7 @@ class DeviceHub:
         try:
             await asyncio.wait_for(conn.sem.acquire(), timeout=max(0.001, deadline - loop.time()))
         except asyncio.TimeoutError:
-            raise HubError("timeout", "o app está ocupado e a fila estourou o prazo")
+            raise HubError("timeout", "o dispositivo está ocupado e a fila estourou o prazo")
         rid = P.new_id()
         fut: "asyncio.Future[dict]" = loop.create_future()
         try:
@@ -411,12 +486,12 @@ class DeviceHub:
             except P.ProtocolError as e:
                 raise HubError("too_large", e.message)
             except ConnectionClosed:
-                raise HubError("disconnected", "o app Cortex Desktop desconectou")
+                raise HubError("disconnected", "o dispositivo desconectou")
             try:
                 payload = await asyncio.wait_for(fut, timeout=max(0.001, deadline - loop.time()))
             except asyncio.TimeoutError:
                 await self._send_cancel(conn, rid)
-                raise HubError("timeout", "o app não respondeu no prazo")
+                raise HubError("timeout", "o dispositivo não respondeu no prazo")
             except asyncio.CancelledError:
                 await self._send_cancel(conn, rid)
                 raise
@@ -426,7 +501,7 @@ class DeviceHub:
         try:
             return P.check_response(wire_tool, payload)
         except ValueError:
-            raise HubError("bad_response", "o app mandou uma resposta fora do protocolo")
+            raise HubError("bad_response", "o dispositivo mandou uma resposta fora do protocolo")
 
     async def _send_cancel(self, conn: _Conn, target_id: str) -> None:
         try:
@@ -437,17 +512,29 @@ class DeviceHub:
     # ============================================================
     # Consulta e controle (vindos das rotas HTTP)
     # ============================================================
-    def revoke(self) -> Optional[str]:
-        """Revoga o app pareado e derruba a conexão ativa. Retorna o device_id revogado."""
-        dev_id = self.store.revoke()
-        conn, loop = self._conn, self._loop
+    def revoke(self, kind: str = P.DEFAULT_KIND) -> Optional[str]:
+        """Revoga o dispositivo pareado do tipo dado (padrão: o app) e derruba a conexão ativa dele.
+        `kind="all"` revoga os dois (retorna o id do app, ou o da extensão se não havia app)."""
+        if kind == "all":
+            ids = [self.revoke(k) for k in P.DEVICE_KINDS]
+            return next((i for i in ids if i), None)
+        dev_id = self.store.revoke(kind)
+        conn, loop = self._conns.get(kind), self._loop
         if conn is not None and loop is not None and dev_id and conn.device_id == dev_id:
             asyncio.run_coroutine_threadsafe(self._send_revoked(conn), loop)
         return dev_id
 
+    def _kind_status(self, kind: str) -> dict:
+        conn = self._conns.get(kind)
+        return {"paired": self.store.is_paired(kind), "device": self.store.device(kind),
+                "connected": conn is not None and not conn.closing,
+                "paused": bool(conn.paused) if conn else None}
+
     def status(self) -> dict:
+        """Os campos de nível superior descrevem o app desktop (como sempre); `devices` traz os dois tipos."""
         conn = self._conn
         dev = self.store.device()
+        devices = {k: self._kind_status(k) for k in P.DEVICE_KINDS}
         return {
             "listening": self.running, "host": self.host, "port": self.port,
             "paired": dev is not None, "connected": conn is not None and not conn.closing,
@@ -455,6 +542,11 @@ class DeviceHub:
             "folders_count": conn.folders_count if conn else None,
             "apps_count": conn.apps_count if conn else None,
             "device": dev, "pending_code": self.store.has_pending_code(),
+            "devices": devices,
+            "paired_any": any(d["paired"] for d in devices.values()),
+            "connected_any": any(d["connected"] for d in devices.values()),
+            # Quem atende as ferramentas do navegador agora (precedência: app, depois extensão).
+            "browser_route": self.route_for("browser_tabs"),
         }
 
     def recent_log(self, limit: int = 100) -> list:

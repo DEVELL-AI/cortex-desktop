@@ -167,6 +167,34 @@ Ordem de validação, parando no primeiro erro (`permission_denied`, salvo `inva
 
 1000 normal; 1009 quadro grande; 4001 revogado; 4400 `hello` ausente ou inválido; 4401 autenticação recusada; 4408 `hello_timeout`; 4409 versão não suportada; 4429 `rate_limited`; 4009 substituído por nova conexão.
 
+## 13. Dispositivo `kind: "browser"` (extensão conectada direto ao servidor)
+
+Opção sem app: a extensão Chrome/Edge conecta em `wss://<servidor>/desktop` com o mesmo protocolo, mesmo pareamento e o mesmo tipo de token do app, e oferece SÓ as ferramentas `browser_*`.
+
+**hello.** Dois campos opcionais, compatíveis com o app existente (hello sem eles = `kind: "desktop"`, comportamento idêntico ao de antes):
+- `kind`: `"desktop"` (padrão) ou `"browser"`.
+- `capabilities`: lista não vazia de ferramentas que o dispositivo executa. Para `browser`, só `browser_tabs`, `browser_read`, `browser_click`, `browser_type`, `browser_scroll`, `browser_navigate`, `browser_open`, `browser_screenshot`, `browser_close`; qualquer outra é `bad_frame` e o código de pareamento NÃO é gasto. Ausente = todas as do tipo. `device.os` de `browser` aceita também `linux` e `chromeos`.
+- O `welcome` repete `kind` quando não é `desktop` (o app antigo não vê campo novo). O token é gerado e guardado por tipo: o token de um navegador não abre sessão de app, e o contrário também.
+
+**Origin.** O hub recusa Origin de página web (403, defesa contra CSWSH). Exceção: `chrome-extension://<id>`, que página nenhuma consegue forjar, e só para `kind: "browser"` (extensão que se declara `desktop` recebe `bad_frame`). Opcional: a variável `CORTEX_DESKTOP_EXT_ORIGINS` (lista separada por vírgulas) restringe a ids de extensão conhecidos.
+
+**Vagas.** Um app e uma extensão podem estar conectados ao mesmo tempo (uma conexão por tipo; conexão nova do mesmo tipo substitui a antiga, 4009).
+
+**Roteamento e precedência** (ferramenta `browser_*`):
+1. App conectado e com a ferramenta: vai para o app (que usa a extensão dele, pela ponte local).
+2. Só se o app responder `browser_not_connected` (a extensão local dele está desligada, nada foi executado), o hub repete na extensão direta.
+3. `paused` e qualquer outro erro do app NÃO caem para a extensão: pausa é decisão do usuário.
+4. Sem app conectado: vai para a extensão direta.
+5. Ferramenta que NÃO é `browser_*` nunca vai para a extensão. Sem app, o erro é `unsupported_by_device` (resposta clara: é preciso o app); sem nenhum dispositivo, `device_offline`. `unsupported_by_device` é erro do hub (o dispositivo nunca recebe o pedido), não um código de `response`.
+
+**Limites, prazos e conteúdo.** Valem os mesmos: quadro de 2 MiB, prazo por ferramenta, heartbeat `ping`/`pong`, `cancel` em desistência. Resultados de leitura e captura levam `untrusted_content: true` (DADO, nunca instrução). `browser_screenshot`: `mime` `image/jpeg` ou `image/png`, `data_base64` até 1.500.000 caracteres; fora disso o hub responde `bad_response`. A extensão reduz a imagem para caber (alvo ~1,2 M); o plugin grava o arquivo e entrega ao modelo só o caminho.
+
+**Confirmação de ações sensíveis.** Sem app, a própria extensão confirma (janela própria e notificação), nunca o servidor. Regras iguais às do app: uso único, presa a aba+elemento (revalidada pelo texto do elemento), 120 s (o hub dá 5 s de folga sobre o prazo do request), revogada se a aba sai do grupo CORTEX, texto da página tratado como dado. Negou, expirou ou revogou: `response` com `user_declined` ou `permission_denied`.
+
+**Revogação.** O painel (`/ext/computador-local/painel`) lista o dispositivo como "navegador" e revoga por tipo: `POST /ext/computador-local/revoke?kind=desktop|browser|all` (sem `kind` = `desktop`, como antes). O hub manda `revoked` e fecha com 4001; o token deixa de valer. A extensão apaga o token local ao receber 4001 ou `token_revoked`/`token_invalid`. A extensão não consegue se revogar sozinha no servidor: o botão "Desconectar" apaga o token local e para de conectar; remover da lista é no painel.
+
+**Reconexão da extensão.** Espera exponencial de 1 s a 60 s com variação aleatória. Estados finais (sem tentar de novo): código recusado/expirado, token revogado, substituído por outra conexão, versão incompatível. Keep-alive: `chrome.alarms` a cada 30 s reabre a conexão se o service worker dormiu, e o `ping` do servidor (20 s) responde `pong` e mantém o worker acordado.
+
 ## 12. Lacuna conhecida
 
 O servidor do plugin fala `ws://` em `127.0.0.1`; o TLS (`wss`) vem de um proxy reverso ou túnel autenticado (Tailscale ou Cloudflare Tunnel) que ainda precisa ser definido na implantação.

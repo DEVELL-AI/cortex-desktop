@@ -478,3 +478,60 @@ def test_terminal_invalid_args_never_reach_the_app(plugin, ctx, owner):
             with pytest.raises(asyncio.TimeoutError):
                 await recv_request(ws, timeout=0.4)
     run(scenario())
+
+
+# ---------- navegador direto (extensão sem app) ----------
+EXT_ORIGIN = "chrome-extension://abcdefghijklmnopabcdefghijklmnop"
+BROWSER_DEVICE = {"name": "Chrome no Linux", "os": "linux", "app_version": "0.2.0", "locale": "pt-BR"}
+
+
+class _Req:
+    def __init__(self, **q):
+        self.query_params = q
+
+
+async def _pair_extension(stack, ctx, plugin):
+    code = pair_route(ctx)["code"]
+    ws = await open_ws(stack, plugin._hub().port, origin=EXT_ORIGIN)
+    await send(ws, "hello", {"auth": {"method": "pairing_code", "code": code}, "device": BROWSER_DEVICE, "paused": False,
+                             "kind": "browser", "capabilities": ["browser_tabs", "browser_read", "browser_screenshot"]})
+    welcome = await recv(ws)
+    assert welcome["type"] == "welcome"
+    return ws
+
+
+def test_extension_only_serves_browser_tools_and_explains_the_rest(plugin, ctx, owner):
+    async def scenario():
+        async with AsyncExitStack() as stack:
+            ws = await _pair_extension(stack, ctx, plugin)
+            call = asyncio.create_task(call_tool(ctx, "browser_abas", {}))
+            req = await recv_request(ws)
+            assert req["payload"]["tool"] == "browser_tabs"
+            await send(ws, "response", ok_response("browser_tabs", {"tabs": []}), id_=req["id"])
+            assert json.loads(await call)["tabs"] == []
+            out = await call_tool(ctx, "local_file_list", {"path": "/tmp"})
+            assert "app Cortex Desktop" in out and "extensão" in out.lower()
+    run(scenario())
+
+
+def test_revoke_route_by_kind_and_status_lists_the_browser_device(plugin, ctx, owner):
+    async def scenario():
+        async with AsyncExitStack() as stack:
+            app = await _pair_app(stack, ctx, plugin)
+            ext = await _pair_extension(stack, ctx, plugin)
+            st = ctx.routes["status"][0](None, ctx)
+            assert st["devices"]["browser"]["connected"] and st["devices"]["desktop"]["connected"]
+            assert ctx.routes["revoke"][0](_Req(kind="browser"), ctx) == {"ok": True, "revoked": True}
+            msgs, code = await drain(ext)
+            assert [m["type"] for m in msgs] == ["revoked"] and code == 4001
+            st = ctx.routes["status"][0](None, ctx)
+            assert st["devices"]["desktop"]["connected"] and not st["devices"]["browser"]["paired"]
+            assert ctx.routes["revoke"][0](_Req(kind="nada"), ctx)["ok"] is False
+    run(scenario())
+
+
+def test_painel_offers_the_app_free_option_and_never_uses_innerhtml_for_device_data(plugin, ctx):
+    html = ctx.routes["painel"][0](None, ctx)
+    assert "Opção sem app" in html and "extensão" in html.lower() and "navegador" in html
+    assert "innerHTML" not in html
+    assert "—" not in html

@@ -1,9 +1,10 @@
 // Service worker do Cortex Navegador (MV3).
 // Regra central: só abas dentro de um grupo CORTEX criado por esta extensão
 // são visíveis ou controláveis. A checagem é refeita a CADA operação.
-importScripts("logic.js");
+importScripts("logic.js", "direct.js");
 
 const L = self.CortexLogic;
+const D = self.CortexDirect;
 const VERSAO = chrome.runtime.getManifest().version;
 const PORTA_PADRAO = 47891;
 const PROTOCOLO = 1;
@@ -12,6 +13,7 @@ const ALARME = "cortex-reconectar";
 const ESPERA_CARGA_MS = 15000;
 const MAX_CAPTURA_B64 = 1200000;
 const pendentes = L.criarPendentes();
+const fila = D.criarFilaConfirmacoes(); // confirmações do modo direto (a ponte local confirma no app)
 
 let ws = null;
 let conectado = false; // recebeu welcome
@@ -106,6 +108,7 @@ async function tirarDoGrupo(tabId) {
 
 function revogar(tabId) {
   pendentes.descartarDaAba(tabId);
+  fila.descartarDaAba(tabId);
   for (const item of emAndamento.values()) {
     if (item.tabId === tabId) item.abortar(new ErroOp("permission_denied", "acesso à aba revogado"));
   }
@@ -139,7 +142,7 @@ chrome.tabGroups.onUpdated.addListener(async (g) => {
 });
 
 async function avisarGrupo() {
-  if (!conectado) return;
+  if (modo !== "local" || !conectado) return;
   const abas = await abasDoGrupo();
   enviar({ type: "event", name: "group_changed", tabs: abas.length });
 }
@@ -375,7 +378,8 @@ function mudarEstado(novo) {
   chrome.action.setBadgeBackgroundColor({ color: "#b45309" });
 }
 
-async function conectar() {
+async function conectarLocal() {
+  if (modo !== "local") return;
   if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) return;
   const { token, porta } = await config();
   if (!token) return mudarEstado("sem_codigo");
@@ -384,7 +388,7 @@ async function conectar() {
   try {
     socket = new WebSocket(`ws://127.0.0.1:${porta}/ext`);
   } catch (e) {
-    return agendar();
+    return agendarLocal();
   }
   ws = socket;
   socket.onopen = () => {
@@ -399,16 +403,16 @@ async function conectar() {
     for (const item of emAndamento.values()) item.abortar(new ErroOp("cancelled", "conexão com o app encerrada"));
     if (ev.code === 4401) return mudarEstado("recusado"); // código errado: espera um código novo
     mudarEstado("offline");
-    agendar();
+    agendarLocal();
   };
   socket.onerror = () => {};
 }
 
-function agendar() {
+function agendarLocal() {
   clearTimeout(temporizador);
   tentativa += 1;
   const base = Math.min(30000, 1000 * 2 ** Math.min(tentativa, 5));
-  temporizador = setTimeout(conectar, base / 2 + Math.random() * (base / 2));
+  temporizador = setTimeout(conectarLocal, base / 2 + Math.random() * (base / 2));
 }
 
 function aoReceber(dados) {
@@ -438,16 +442,282 @@ function aoReceber(dados) {
   }
 }
 
+// ---------- modo direto (extensão <-> servidor Cortex, dispositivo kind="browser") ----------
+// O token do dispositivo fica só em chrome.storage.local e nunca é logado nem mostrado.
+// O código de pareamento (uso único) fica só na memória da sessão do navegador.
+
+const maq = D.criarMaquina();
+let wsD = null;
+let timerD = null;
+let ultimoErroD = null; // { codigo, retryAposS } do último quadro `error`
+let usandoCodigoD = false;
+let confirmJanela = null;
+const confirmPorReq = new Map(); // id do request -> pending_id (para o cancel do servidor)
+
+async function configDireto() {
+  const l = await chrome.storage.local.get(["servidor", "tokenDireto"]);
+  const s = await chrome.storage.session.get("codigoDireto");
+  return { servidor: l.servidor || "", token: D.tokenValido(l.tokenDireto) ? l.tokenDireto : "", codigo: s.codigoDireto || "" };
+}
+
+function estadoDireto(estado, motivoTxt) {
+  chrome.action.setBadgeText({ text: estado === "conectado" ? "" : "!" });
+  chrome.action.setBadgeBackgroundColor({ color: "#b45309" });
+  return motivoTxt;
+}
+
+async function conectarDireto() {
+  if (modo !== "direto") return;
+  // Estados finais (código recusado, token revogado, substituída, versão): só o usuário reativa.
+  if (["recusado", "revogado", "erro", "substituido"].includes(maq.estado)) return;
+  if (wsD && (wsD.readyState === WebSocket.OPEN || wsD.readyState === WebSocket.CONNECTING)) return;
+  const { servidor, token, codigo } = await configDireto();
+  const alvo = D.urlDoServidor(servidor);
+  if (!alvo.ok || (!token && !codigo)) {
+    maq.desligar();
+    estadoDireto("desligado");
+    return;
+  }
+  maq.ligar();
+  estadoDireto("conectando");
+  usandoCodigoD = !token;
+  ultimoErroD = null;
+  let socket;
+  try {
+    socket = new WebSocket(alvo.url, [D.SUBPROTOCOLO]);
+  } catch (e) {
+    return tratarFechamentoDireto({ codigo: 1006 });
+  }
+  wsD = socket;
+  socket.onopen = () => {
+    const so = D.sistemaOperacional(self.navigator.platform, self.navigator.userAgent);
+    const hello = D.montarHello({
+      token, codigo, so, versao: VERSAO, idioma: self.navigator.language,
+      nome: D.nomeDoDispositivo(self.navigator.userAgent, so),
+    });
+    socket.send(JSON.stringify(hello));
+  };
+  socket.onmessage = (ev) => aoReceberDireto(socket, ev.data);
+  socket.onclose = (ev) => {
+    if (wsD !== socket) return;
+    wsD = null;
+    for (const item of emAndamento.values()) item.abortar(new ErroOp("cancelled", "conexão com o servidor encerrada"));
+    fila.descartarTodas();
+    tratarFechamentoDireto({ codigo: ev.code });
+  };
+  socket.onerror = () => {};
+}
+
+async function tratarFechamentoDireto(info) {
+  const d = maq.aoFechar(Object.assign({ usandoCodigo: usandoCodigoD }, ultimoErroD || {}, info));
+  estadoDireto(d.estado);
+  if (d.apagarToken) await chrome.storage.local.remove("tokenDireto");
+  if (d.apagarCodigo) await chrome.storage.session.remove("codigoDireto");
+  clearTimeout(timerD);
+  if (d.reconectar) timerD = setTimeout(conectarDireto, d.esperaMs);
+}
+
+function enviarDireto(obj) {
+  if (wsD && wsD.readyState === WebSocket.OPEN) wsD.send(JSON.stringify(obj));
+}
+
+function aoReceberDireto(socket, dados) {
+  if (socket !== wsD) return;
+  const q = D.lerQuadro(dados);
+  if (!q.ok) return;
+  const { id, type, payload } = q.msg;
+  if (type === "welcome") {
+    if (D.tokenValido(payload.token)) {
+      chrome.storage.local.set({ tokenDireto: payload.token });
+      chrome.storage.session.remove("codigoDireto");
+    }
+    maq.aoWelcome();
+    estadoDireto("conectado");
+  } else if (type === "ping") {
+    enviarDireto(D.envelope("pong", { paused: false }, id));
+  } else if (type === "error") {
+    ultimoErroD = { erro: String(payload.code || ""), retryAposS: payload.retry_after_s };
+  } else if (type === "revoked") {
+    ultimoErroD = { erro: "token_revoked" };
+  } else if (type === "request") {
+    tratarRequestDireto(id, payload);
+  } else if (type === "cancel") {
+    const alvo = payload.target_id;
+    if (emAndamento.has(alvo)) emAndamento.get(alvo).abortar(new ErroOp("cancelled", "cancelado pelo servidor"));
+    if (confirmPorReq.has(alvo)) fila.cancelar(confirmPorReq.get(alvo));
+  }
+}
+
+async function tratarRequestDireto(id, payload) {
+  const r = D.lerRequest(payload);
+  if (!r.ok) return enviarDireto(D.respostaErro(id, r.codigo, r.mensagem));
+  const limite = Math.min(120000, Math.max(1000, Number(payload.timeout_ms) || 30000));
+  try {
+    let res = await executarComPrazo(id, r.op, r.params, limite);
+    if (res && res.sensitive === true && typeof res.pending_id === "string") {
+      res = await confirmarNaExtensao(id, res);
+    }
+    if ((r.op === "tab_read" || r.op === "tab_screenshot") && res && res.untrusted_content === undefined) {
+      res.untrusted_content = true;
+    }
+    enviarDireto(D.respostaOk(id, r.ferramenta, res));
+  } catch (e) {
+    const codigo = e instanceof ErroOp ? e.code : "internal";
+    const mensagem = e instanceof ErroOp ? e.message : "falha inesperada";
+    enviarDireto(D.respostaErro(id, codigo, mensagem));
+  } finally {
+    confirmPorReq.delete(id);
+  }
+}
+
+function executarComPrazo(id, op, params, limiteMs) {
+  const t = setTimeout(() => {
+    const item = emAndamento.get(id);
+    if (item) item.abortar(new ErroOp("timeout", "a operação passou do prazo"));
+  }, limiteMs);
+  return executar(id, op, params).finally(() => clearTimeout(t));
+}
+
+// Confirmação feita na PRÓPRIA extensão (não há app): janela própria + notificação.
+// Uso único (a fila consome), presa à aba e ao elemento (pendentes revalida), 120 s, revogada se a aba sai do grupo.
+async function confirmarNaExtensao(idReq, res) {
+  const pend = pendentes.espiar(res.pending_id);
+  if (!pend) throw new ErroOp("not_found", "confirmação expirada ou desconhecida");
+  let host = "";
+  try {
+    host = L.hostDe((await chrome.tabs.get(pend.tab_id)).url || "");
+  } catch (e) {
+    /* aba -1 (tab_open) ou fechada */
+  }
+  confirmPorReq.set(idReq, res.pending_id);
+  const item = fila.adicionar({ id: res.pending_id, tabId: pend.tab_id, ref: pend.ref, descricao: res.description, host });
+  mostrarConfirmacao();
+  const desfecho = await item.promessa;
+  if (desfecho !== "aprovado") {
+    pendentes.pegar(res.pending_id);
+    const er = D.erroDoDesfecho(desfecho);
+    throw new ErroOp(er.codigo, er.mensagem);
+  }
+  return OPS.confirm_action({ pending_id: res.pending_id, approve: true });
+}
+
+async function mostrarConfirmacao() {
+  try {
+    chrome.notifications.create("cortex-confirmar", {
+      type: "basic",
+      iconUrl: "icons/icon128.png",
+      title: "Cortex pede confirmação",
+      message: "Uma ação sensível aguarda sua resposta (vale por 2 minutos).",
+      requireInteraction: true,
+    });
+  } catch (e) {
+    /* notificação é só um aviso extra */
+  }
+  try {
+    if (confirmJanela !== null) {
+      await chrome.windows.get(confirmJanela);
+      await chrome.windows.update(confirmJanela, { focused: true });
+      return;
+    }
+  } catch (e) {
+    confirmJanela = null;
+  }
+  const j = await chrome.windows.create({ url: chrome.runtime.getURL("confirm.html"), type: "popup", width: 460, height: 420, focused: true });
+  confirmJanela = j.id;
+}
+chrome.windows.onRemoved.addListener((id) => {
+  if (id === confirmJanela) confirmJanela = null;
+});
+chrome.notifications.onClicked.addListener(() => {
+  if (fila.tamanho() > 0) mostrarConfirmacao();
+});
+
+async function fecharDireto() {
+  clearTimeout(timerD);
+  const s = wsD;
+  wsD = null;
+  if (s) {
+    try {
+      s.close(1000);
+    } catch (e) {
+      /* já fechado */
+    }
+  }
+  fila.descartarTodas();
+}
+
+// ---------- seleção de modo ----------
+
+let modo = "local";
+
+async function carregarModo() {
+  const { modoConexao } = await chrome.storage.local.get("modoConexao");
+  modo = modoConexao === "direto" ? "direto" : "local";
+}
+
+async function conectar() {
+  await carregarModo();
+  if (modo === "direto") {
+    if (ws) ws.close();
+    return conectarDireto();
+  }
+  await fecharDireto();
+  return conectarLocal();
+}
 // ---------- mensagens do popup ----------
 
 chrome.runtime.onMessage.addListener((msg, sender, responder) => {
   if (sender.id !== chrome.runtime.id || !msg || msg.__popup !== true) return false;
+  // Só páginas da própria extensão (popup, confirmação). Script de conteúdo tem sender.url de página web.
+  if (!String(sender.url || "").startsWith(chrome.runtime.getURL(""))) return false;
   (async () => {
     switch (msg.cmd) {
       case "estado": {
-        const { porta } = await config();
-        const { token } = await config();
-        return { motivo, porta, tem_codigo: !!token, grupo: (await abasDoGrupo()).length };
+        const { porta, token } = await config();
+        const d = await configDireto();
+        return {
+          modo, motivo, porta, tem_codigo: !!token, grupo: (await abasDoGrupo()).length,
+          direto: {
+            estado: maq.estado, motivo: maq.motivo, servidor: d.servidor, pareado: !!d.token,
+            padrao: D.SERVIDOR_PADRAO, confirmacoes: fila.tamanho(),
+          },
+        };
+      }
+      case "modo": {
+        if (msg.modo !== "local" && msg.modo !== "direto") throw new Error("modo inválido");
+        await chrome.storage.local.set({ modoConexao: msg.modo });
+        maq.desligar();
+        await conectar();
+        return { ok: true };
+      }
+      case "parear": {
+        const alvo = D.urlDoServidor(msg.servidor);
+        if (!alvo.ok) throw new Error(alvo.erro);
+        const codigo = D.normalizarCodigo(msg.codigo);
+        if (!codigo) throw new Error("Código inválido. Use o formato XXXX-XXXX do painel do Cortex.");
+        // A permissão opcional do servidor já foi pedida no popup (gesto do usuário).
+        await fecharDireto();
+        await chrome.storage.local.set({ servidor: alvo.origem, modoConexao: "direto" });
+        await chrome.storage.local.remove("tokenDireto");
+        await chrome.storage.session.set({ codigoDireto: codigo });
+        maq.desligar();
+        await conectar();
+        return { ok: true };
+      }
+      case "desconectar": {
+        // Esquece o token deste navegador e para de conectar. O dispositivo some do painel do Cortex ao revogar lá.
+        await fecharDireto();
+        await chrome.storage.local.remove("tokenDireto");
+        await chrome.storage.session.remove("codigoDireto");
+        maq.desligar();
+        estadoDireto("desligado");
+        return { ok: true };
+      }
+      case "confirmacoes":
+        return { itens: fila.listar() };
+      case "responder": {
+        if (!String(sender.url).startsWith(chrome.runtime.getURL("confirm.html"))) throw new Error("origem não permitida");
+        return { ok: fila.responder(String(msg.id), msg.aprovar === true) };
       }
       case "salvar": {
         const token = String(msg.token || "").trim();
@@ -484,6 +754,6 @@ chrome.alarms.onAlarm.addListener((a) => {
 chrome.runtime.onStartup.addListener(conectar);
 chrome.runtime.onInstalled.addListener(conectar);
 chrome.storage.onChanged.addListener((mud, area) => {
-  if (area === "local" && (mud.token || mud.porta)) conectar();
+  if (area === "local" && (mud.token || mud.porta || mud.modoConexao || mud.servidor)) conectar();
 });
 conectar();

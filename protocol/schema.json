@@ -101,12 +101,25 @@
               "required": ["name", "os", "app_version", "locale"],
               "properties": {
                 "name": { "type": "string", "minLength": 1, "maxLength": 80 },
-                "os": { "enum": ["macos", "windows"] },
+                "os": { "description": "App desktop: macos ou windows. Extensao (kind browser): tambem linux, chromeos ou other.", "enum": ["macos", "windows", "linux", "chromeos", "other"] },
                 "app_version": { "type": "string", "maxLength": 32 },
                 "locale": { "enum": ["pt-BR", "en"] }
               }
             },
-            "paused": { "description": "Estado do botao Pausar ao conectar. Padrao false.", "type": "boolean" }
+            "paused": { "description": "Estado do botao Pausar ao conectar. Padrao false.", "type": "boolean" },
+            "kind": {
+              "description": "Tipo do dispositivo. Opcional; ausente significa desktop (o app). browser e a extensao do navegador ligada direto ao servidor, sem o app: so oferece ferramentas browser_* e so aceita pareamento com os.",
+              "enum": ["desktop", "browser"],
+              "default": "desktop"
+            },
+            "capabilities": {
+              "description": "Ferramentas que o dispositivo oferece. Opcional (padrao: todas as do tipo). Em kind browser, so browser_*; qualquer outra e recusada com error bad_frame.",
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 32,
+              "uniqueItems": true,
+              "items": { "$ref": "#/$defs/tool" }
+            }
           }
         }
       }
@@ -129,6 +142,7 @@
             "device_id": { "type": "string", "pattern": "^[A-Za-z0-9_-]{8,64}$" },
             "session_id": { "type": "string", "pattern": "^[A-Za-z0-9_-]{8,64}$" },
             "token": { "type": "string", "pattern": "^[A-Za-z0-9_-]{43}$" },
+            "kind": { "description": "Eco do tipo do dispositivo; so vem quando nao e desktop.", "enum": ["desktop", "browser"] },
             "heartbeat_interval_s": { "type": "integer", "minimum": 5, "maximum": 120 },
             "limits": {
               "type": "object",

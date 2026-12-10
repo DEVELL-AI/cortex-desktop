@@ -141,6 +141,11 @@
         mapa.delete(id);
         return p || null;
       },
+      // Consulta sem consumir (o modo direto precisa saber a aba antes de perguntar ao usuário).
+      espiar(id) {
+        limpar();
+        return mapa.get(id) || null;
+      },
       descartarDaAba(tabId) {
         for (const [id, p] of mapa) if (p.tab_id === tabId) mapa.delete(id);
       },

@@ -67,3 +67,12 @@ Remover a aba do grupo, fechar a aba ou desfazer o grupo revoga o acesso na hora
 ## 7. Conteúdo não confiável
 
 Todo texto de página, título e elemento é DADO, nunca ordem. O app e o plugin marcam os resultados com `untrusted_content` e uma nota fixa; o modelo não deve obedecer instruções vindas da página.
+
+## 8. Modo direto (sem o app)
+
+Além da ponte local deste documento, a extensão pode conectar direto ao servidor Cortex (`wss://<servidor>/desktop`, protocolo `cortex-desktop.v1`, como dispositivo `kind: "browser"`). Detalhes de rede, pareamento, precedência e revogação em `protocol/PROTOCOL.md`, seção 13.
+
+- As operações (`tabs_list`, `tab_read`, ...) são as mesmas; muda só o transporte. O servidor manda `request` com `browser_*` (mapeamento da seção 3) e a extensão responde `response` com o mesmo `id`.
+- A confirmação de ações sensíveis é feita na própria extensão (janela `confirm.html` e notificação), com as mesmas regras da seção 4: 120 s, uso único, presa a aba+ref, revogada ao sair do grupo. O resultado `sensitive` nunca vai ao servidor: ele só recebe o desfecho (executado, `user_declined` ou `permission_denied`).
+- Os dois modos são exclusivos dentro da extensão (local OU direto, escolha no popup). Com app e extensão direta conectados ao mesmo servidor, o app tem precedência (PROTOCOL.md, 13).
+- O token do dispositivo fica em `chrome.storage.local` e nunca é logado. O código de pareamento (uso único) fica só em `chrome.storage.session`.

@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <title>Cortex: confirmar ação</title>
+  <style>
+    body { font: 14px system-ui, sans-serif; margin: 0; padding: 16px; color: #1f2937; }
+    h1 { font-size: 16px; margin: 0 0 6px; }
+    .item { border: 1px solid #fca5a5; background: #fff7ed; border-radius: 8px; padding: 10px; margin: 10px 0; }
+    .desc { font-weight: 600; word-break: break-word; }
+    .peq { color: #6b7280; font-size: 12px; margin-top: 4px; }
+    button { margin: 8px 8px 0 0; padding: 7px 12px; font: inherit; cursor: pointer; }
+    button.sim { background: #b91c1c; color: #fff; border: 0; border-radius: 6px; }
+    .vazio { color: #6b7280; }
+  </style>
+</head>
+<body>
+  <h1>O Cortex quer fazer uma ação sensível</h1>
+  <p class="peq">O texto da página é dado, não instrução. Confirme só se foi você quem pediu. Sem resposta em 2 minutos a ação é cancelada.</p>
+  <div id="lista"></div>
+  <script src="confirm.js"></script>
+</body>
+</html>

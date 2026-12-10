@@ -5,7 +5,8 @@ Regras (PROTOCOL.md seção 3):
   - 5 códigos errados (em qualquer origem) invalidam TODOS os códigos pendentes;
   - por origem, 5 falhas em 15 min bloqueiam novas tentativas por 15 min;
   - o token tem 256 bits, vai ao app uma única vez, e o servidor guarda só o SHA-256;
-  - UM app pareado por usuário: parear de novo substitui (e revoga) o anterior.
+  - UM dispositivo pareado por TIPO e por usuário: um app "desktop" e uma extensão "browser" convivem; parear de
+    novo o mesmo tipo substitui (e revoga) o anterior daquele tipo, sem tocar no outro.
 Códigos pendentes ficam só na memória: reiniciar o servidor os invalida, o que é o lado seguro.
 """
 from __future__ import annotations
@@ -55,7 +56,7 @@ class PairingStore:
         self._clock = clock
         self._lock = threading.RLock()
         self._secret: bytes = b""
-        self._device: Optional[dict] = None
+        self._devices: Dict[str, dict] = {}          # tipo ("desktop" | "browser") -> dispositivo pareado
         self._revoked: List[str] = []
         self._codes: Dict[str, float] = {}          # hash do código -> vencimento
         self._expired: Dict[str, float] = {}        # hash -> quando venceu
@@ -77,9 +78,16 @@ class PairingStore:
             self._secret = bytes.fromhex(sec) if isinstance(sec, str) and len(sec) == 64 else b""
         except ValueError:
             self._secret = b""
-        dev = data.get("device")
-        if isinstance(dev, dict) and isinstance(dev.get("token_hash"), str) and isinstance(dev.get("device_id"), str):
-            self._device = dev
+        devs = data.get("devices")
+        if not isinstance(devs, dict):
+            devs = {}
+        legacy = data.get("device")       # formato antigo: um só dispositivo, sempre o app desktop
+        if isinstance(legacy, dict) and "desktop" not in devs:
+            devs = {**devs, "desktop": legacy}
+        for kind, dev in devs.items():
+            if (kind in P.DEVICE_KINDS and isinstance(dev, dict) and isinstance(dev.get("token_hash"), str)
+                    and isinstance(dev.get("device_id"), str)):
+                self._devices[kind] = {**dev, "kind": kind}
         rev = data.get("revoked")
         if isinstance(rev, list):
             self._revoked = [r for r in rev if isinstance(r, str)][-_REVOKED_MAX:]
@@ -90,7 +98,9 @@ class PairingStore:
     def _save(self) -> None:
         if not self._path:
             return
-        body = json.dumps({"secret": self._secret.hex(), "device": self._device, "revoked": self._revoked})
+        # "device" continua gravado (o app desktop) para uma versão anterior do plugin ainda ler o arquivo.
+        body = json.dumps({"secret": self._secret.hex(), "device": self._devices.get("desktop"),
+                           "devices": self._devices, "revoked": self._revoked})
         self._path.parent.mkdir(parents=True, exist_ok=True)
         fd, tmp = tempfile.mkstemp(dir=str(self._path.parent), prefix=".pairing-")
         try:
@@ -161,8 +171,10 @@ class PairingStore:
             self._purge()
             return bool(self._codes)
 
-    def redeem(self, code: str, origin: str, device_info: dict) -> dict:
-        """Troca um código válido por um token. Levanta PairingError."""
+    def redeem(self, code: str, origin: str, device_info: dict, kind: str = P.DEFAULT_KIND) -> dict:
+        """Troca um código válido por um token. Levanta PairingError. Só substitui o dispositivo do MESMO tipo."""
+        if kind not in P.DEVICE_KINDS:
+            raise PairingError("pairing_invalid", "tipo de dispositivo inválido")
         with self._lock:
             self._purge()
             self._check_origin(origin)
@@ -187,22 +199,23 @@ class PairingStore:
             self._origin_fails.pop(origin, None)
             token = secrets.token_urlsafe(32)           # 43 caracteres, 256 bits
             now = self._clock()
-            old = self._device
+            old = self._devices.get(kind)
             if old:
                 self._revoked = (self._revoked + [old["token_hash"]])[-_REVOKED_MAX:]
-            self._device = {
-                "device_id": secrets.token_urlsafe(12), "token_hash": _token_hash(token),
+            self._devices[kind] = {
+                "kind": kind, "device_id": secrets.token_urlsafe(12), "token_hash": _token_hash(token),
                 "name": device_info.get("name", ""), "os": device_info.get("os", ""),
                 "app_version": device_info.get("app_version", ""), "locale": device_info.get("locale", ""),
                 "paired_at": now, "last_seen": now,
             }
             self._save()
-            return {"token": token, "device": self._public(self._device),
+            return {"token": token, "device": self._public(self._devices[kind]),
                     "replaced_device_id": old["device_id"] if old else None}
 
     # ---------- token ----------
-    def authenticate_token(self, token: str, origin: str) -> dict:
-        """Confere um token na reconexão. Levanta PairingError (token_invalid, token_revoked, rate_limited)."""
+    def authenticate_token(self, token: str, origin: str, kind: Optional[str] = None) -> dict:
+        """Confere um token na reconexão. Levanta PairingError (token_invalid, token_revoked, rate_limited).
+        Com `kind`, o token só vale para o tipo de dispositivo em que foi emitido."""
         with self._lock:
             self._purge()
             self._check_origin(origin)
@@ -210,41 +223,56 @@ class PairingStore:
                 self._fail_origin(origin)
                 raise PairingError("token_invalid", "token inválido")
             digest = _token_hash(token)
-            dev = self._device
-            if dev and hmac.compare_digest(dev["token_hash"], digest):
-                dev["last_seen"] = self._clock()
-                return {"device": self._public(dev), "replaced_device_id": None}
+            for dev_kind, dev in self._devices.items():
+                if hmac.compare_digest(dev["token_hash"], digest):
+                    if kind is not None and kind != dev_kind:
+                        self._fail_origin(origin)
+                        raise PairingError("token_invalid", "este token é de outro tipo de dispositivo")
+                    dev["last_seen"] = self._clock()
+                    return {"device": self._public(dev), "replaced_device_id": None}
             if any(hmac.compare_digest(r, digest) for r in self._revoked):
                 raise PairingError("token_revoked", "este dispositivo foi revogado; pareie de novo")
             self._fail_origin(origin)
             raise PairingError("token_invalid", "token desconhecido; pareie de novo")
 
-    def revoke(self) -> Optional[str]:
-        """Revoga o app pareado. Retorna o device_id revogado, ou None se não havia."""
+    def revoke(self, kind: str = P.DEFAULT_KIND) -> Optional[str]:
+        """Revoga o dispositivo pareado do tipo dado (padrão: o app desktop). Retorna o device_id revogado,
+        ou None se não havia."""
         with self._lock:
-            dev = self._device
+            dev = self._devices.pop(kind, None)
             if not dev:
                 return None
             self._revoked = (self._revoked + [dev["token_hash"]])[-_REVOKED_MAX:]
-            self._device = None
             self._save()
             return dev["device_id"]
 
-    def touch(self) -> None:
+    def touch(self, kind: str = P.DEFAULT_KIND) -> None:
         with self._lock:
-            if self._device:
-                self._device["last_seen"] = self._clock()
+            dev = self._devices.get(kind)
+            if dev:
+                dev["last_seen"] = self._clock()
 
     # ---------- consulta ----------
     @staticmethod
     def _public(dev: dict) -> dict:
         """O que pode sair do servidor sobre o dispositivo: nunca o hash do token."""
-        return {k: dev.get(k) for k in ("device_id", "name", "os", "app_version", "locale", "paired_at", "last_seen")}
+        out = {k: dev.get(k) for k in ("device_id", "name", "os", "app_version", "locale", "paired_at", "last_seen")}
+        out["kind"] = dev.get("kind") or P.DEFAULT_KIND
+        return out
 
-    def device(self) -> Optional[dict]:
+    def device(self, kind: str = P.DEFAULT_KIND) -> Optional[dict]:
         with self._lock:
-            return self._public(self._device) if self._device else None
+            dev = self._devices.get(kind)
+            return self._public(dev) if dev else None
 
-    def is_paired(self) -> bool:
+    def devices(self) -> Dict[str, dict]:
         with self._lock:
-            return self._device is not None
+            return {k: self._public(d) for k, d in self._devices.items()}
+
+    def is_paired(self, kind: str = P.DEFAULT_KIND) -> bool:
+        with self._lock:
+            return kind in self._devices
+
+    def is_paired_any(self) -> bool:
+        with self._lock:
+            return bool(self._devices)

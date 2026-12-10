@@ -61,6 +61,24 @@ TOOL_MAP = {
 }
 WIRE_TOOLS = tuple(TOOL_MAP.values())
 BROWSER_WIRE_TOOLS = tuple(w for w in WIRE_TOOLS if w.startswith("browser_"))
+# Tipos de dispositivo (campo `kind` do hello, opcional: ausente = "desktop"). O "browser" é a extensão ligada
+# DIRETO ao servidor, sem o app: só oferece ferramentas browser_*.
+DEVICE_KINDS = ("desktop", "browser")
+DEFAULT_KIND = "desktop"
+BROWSER_OS = ("macos", "windows", "linux", "chromeos", "other")
+MAX_CAPABILITIES = 32
+# Teto do base64 de uma captura de tela (a extensão reduz até caber; o app aceita o mesmo teto).
+MAX_SCREENSHOT_B64 = 1_500_000
+SCREENSHOT_MIMES = ("image/jpeg", "image/png")
+
+
+def is_browser_tool(wire_tool: str) -> bool:
+    return isinstance(wire_tool, str) and wire_tool in BROWSER_WIRE_TOOLS
+
+
+def tools_for_kind(kind: str) -> tuple:
+    """Ferramentas que um tipo de dispositivo PODE declarar (e receber)."""
+    return BROWSER_WIRE_TOOLS if kind == "browser" else WIRE_TOOLS
 # Ações que podem abrir a caixa de confirmação do app (até 120 s esperando o usuário): prazo máximo.
 BROWSER_SLOW_TOOLS = ("browser_click", "browser_type", "browser_navigate", "browser_open")
 # Terminal: limites do comando e do prazo (o app aplica os mesmos, e pode ter um teto menor).
@@ -150,13 +168,19 @@ def decode(raw: Any) -> dict:
 
 
 def parse_hello(payload: dict) -> dict:
-    """Valida o payload do hello. Retorna {method, code|token, device, paused}."""
+    """Valida o payload do hello. Retorna {method, code|token, device, paused, kind, capabilities}.
+
+    `kind` é opcional (ausente = desktop, como o app sempre mandou). `capabilities` é opcional: lista de ferramentas
+    que o dispositivo oferece; um dispositivo `browser` só pode declarar browser_*, e é recusado se declarar outra."""
     auth = payload.get("auth")
     device = payload.get("device")
     if not isinstance(auth, dict) or not isinstance(device, dict):
         raise ProtocolError("bad_frame", "hello sem auth ou device")
+    kind = payload.get("kind", DEFAULT_KIND)
+    if kind not in DEVICE_KINDS:
+        raise ProtocolError("bad_frame", "kind inválido")
     method = auth.get("method")
-    out: Dict[str, Any] = {"method": method}
+    out: Dict[str, Any] = {"method": method, "kind": kind}
     if method == "pairing_code":
         code = auth.get("code")
         # Formato errado conta como código errado: quem decide é o PairingStore, que também limita tentativas.
@@ -169,7 +193,8 @@ def parse_hello(payload: dict) -> dict:
     name = device.get("name")
     if not isinstance(name, str) or not 1 <= len(name) <= 80:
         raise ProtocolError("bad_frame", "device.name inválido")
-    if device.get("os") not in ("macos", "windows"):
+    allowed_os = BROWSER_OS if kind == "browser" else ("macos", "windows")
+    if device.get("os") not in allowed_os:
         raise ProtocolError("bad_frame", "device.os inválido")
     ver = device.get("app_version")
     if not isinstance(ver, str) or len(ver) > 32:
@@ -180,7 +205,27 @@ def parse_hello(payload: dict) -> dict:
                      "locale": device["locale"]}
     paused = payload.get("paused", False)
     out["paused"] = paused if isinstance(paused, bool) else False
+    out["capabilities"] = parse_capabilities(payload.get("capabilities"), kind)
     return out
+
+
+def parse_capabilities(raw: Any, kind: str) -> tuple:
+    """Capacidades declaradas. Ausente: o padrão do tipo (desktop = todas as ferramentas que ele já tinha;
+    browser = todas as browser_*). Presente: precisa ser lista de nomes conhecidos DO TIPO, sem repetição."""
+    allowed = tools_for_kind(kind)
+    if raw is None:
+        return tuple(allowed)
+    if not isinstance(raw, list) or not raw or len(raw) > MAX_CAPABILITIES:
+        raise ProtocolError("bad_frame", "capabilities deve ser uma lista não vazia")
+    seen = []
+    for item in raw:
+        if not isinstance(item, str) or item not in allowed:
+            if kind == "browser":
+                raise ProtocolError("bad_frame", "dispositivo browser só pode declarar ferramentas browser_*")
+            raise ProtocolError("bad_frame", "capabilities com ferramenta desconhecida")
+        if item not in seen:
+            seen.append(item)
+    return tuple(seen)
 
 
 def _clean(text: str, limit: int) -> str:
@@ -449,7 +494,7 @@ _BROWSER_ERROR_TEXT = {
     "permission_denied": "esta aba não está no grupo CORTEX (ou foi removida dele). Só o usuário pode liberar uma aba, "
                          "pelo ícone da extensão. Não tente contornar",
     "not_found": "aba ou elemento não encontrado (a aba pode ter sido fechada)",
-    "user_declined": "o usuário não confirmou a ação sensível na tela do app. Não insista nem tente de outro jeito",
+    "user_declined": "o usuário não confirmou a ação sensível na tela (do app ou da extensão) ou a confirmação expirou. Não insista nem tente de outro jeito",
 }
 
 
@@ -569,7 +614,12 @@ def check_response(wire_tool: str, payload: Any) -> dict:
     if payload["ok"]:
         if payload.get("tool") != wire_tool or not isinstance(payload.get("result"), dict):
             raise ValueError("resposta de sucesso com tool ou result inválido")
-        return {"ok": True, "tool": wire_tool, "result": payload["result"]}
+        result = payload["result"]
+        if wire_tool == "browser_screenshot":
+            b64, mime = result.get("data_base64"), result.get("mime")
+            if not isinstance(b64, str) or len(b64) > MAX_SCREENSHOT_B64 or mime not in SCREENSHOT_MIMES:
+                raise ValueError("captura de tela fora do formato ou do limite")
+        return {"ok": True, "tool": wire_tool, "result": result}
     err = payload.get("error")
     if not isinstance(err, dict):
         raise ValueError("resposta de erro sem error")

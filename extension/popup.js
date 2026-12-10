@@ -9,7 +9,18 @@
     recusado: "O app recusou o código. Gere um novo no app e cole aqui.",
     offline: "App não encontrado. Abra o Cortex Desktop (nova tentativa em instantes).",
   };
+  const TEXTO_DIRETO = {
+    desligado: "Modo direto: falta parear com o servidor.",
+    conectando: "Conectando ao servidor...",
+    conectado: "Conectado direto ao servidor do Cortex.",
+    offline: "Sem conexão com o servidor. Nova tentativa em instantes.",
+    recusado: "Código recusado ou expirado. Gere um novo no painel do Cortex.",
+    revogado: "Este navegador foi desconectado no painel. Gere um código novo para parear de novo.",
+    substituido: "Outra conexão deste navegador assumiu o lugar desta.",
+    erro: "Versão do protocolo incompatível. Atualize a extensão.",
+  };
   let abaAtual = null;
+  let modoAtual = "local";
 
   function falar(texto) {
     $("msg").textContent = texto || "";
@@ -26,12 +37,22 @@
     const [aba] = await chrome.tabs.query({ active: true, currentWindow: true });
     abaAtual = aba || null;
     const e = await enviar("estado");
+    modoAtual = e.modo;
+    for (const r of document.querySelectorAll('input[name="modo"]')) r.checked = r.value === e.modo;
+    const direto = e.modo === "direto";
     const caixa = $("estado");
-    caixa.textContent = TEXTO_ESTADO[e.motivo] || e.motivo;
-    caixa.className = "estado" + (e.motivo === "conectado" ? " ok" : "");
-    if (e.motivo === "conectado") caixa.textContent += " Abas no grupo CORTEX: " + e.grupo + ".";
+    const ok = direto ? e.direto.estado === "conectado" : e.motivo === "conectado";
+    caixa.textContent = direto ? TEXTO_DIRETO[e.direto.estado] || e.direto.estado : TEXTO_ESTADO[e.motivo] || e.motivo;
+    caixa.className = "estado" + (ok ? " ok" : "");
+    if (ok) caixa.textContent += " Abas no grupo CORTEX: " + e.grupo + ".";
+    $("bloco-direto").classList.toggle("oculto", !direto);
+    $("bloco-codigo").classList.toggle("oculto", direto || (e.tem_codigo && e.motivo === "conectado"));
     $("porta").value = e.porta;
-    $("bloco-codigo").classList.toggle("oculto", e.tem_codigo && e.motivo === "conectado");
+    if (direto) {
+      if (!$("servidor").value) $("servidor").value = e.direto.servidor || e.direto.padrao;
+      $("desconectar").classList.toggle("oculto", !e.direto.pareado);
+      if (e.direto.confirmacoes > 0) falar("Há " + e.direto.confirmacoes + " ação(ões) aguardando sua confirmação.");
+    }
     if (abaAtual) {
       const v = await enviar("verificar", { tabId: abaAtual.id });
       $("liberar").classList.toggle("oculto", v.no_grupo);
@@ -45,6 +66,48 @@
     $("aviso").classList.add("oculto");
     await atualizar();
   }
+
+  for (const r of document.querySelectorAll('input[name="modo"]')) {
+    r.addEventListener("change", async () => {
+      try {
+        await enviar("modo", { modo: r.value });
+        setTimeout(() => atualizar().catch((e) => falar(e.message)), 400);
+      } catch (e) {
+        falar(e.message);
+      }
+    });
+  }
+
+  // O pedido de permissão precisa nascer do clique do usuário, por isso é feito aqui e não no service worker.
+  async function garantirPermissao(padrao) {
+    if (await chrome.permissions.contains({ origins: [padrao] })) return true;
+    return chrome.permissions.request({ origins: [padrao] });
+  }
+
+  $("parear").addEventListener("click", async () => {
+    try {
+      const alvo = CortexDirect.urlDoServidor($("servidor").value);
+      if (!alvo.ok) return falar(alvo.erro);
+      if (!CortexDirect.normalizarCodigo($("codigo-direto").value)) return falar("Código inválido. Use o formato XXXX-XXXX.");
+      if (!(await garantirPermissao(alvo.padraoPermissao))) return falar("Sem permissão para falar com " + alvo.host + ". Pareamento cancelado.");
+      await enviar("parear", { servidor: $("servidor").value, codigo: $("codigo-direto").value });
+      $("codigo-direto").value = "";
+      falar("Pareando...");
+      setTimeout(() => atualizar().catch((e) => falar(e.message)), 1500);
+    } catch (e) {
+      falar(e.message);
+    }
+  });
+
+  $("desconectar").addEventListener("click", async () => {
+    try {
+      await enviar("desconectar");
+      falar("Desconectado. Para remover o dispositivo da lista, revogue no painel do Cortex.");
+      await atualizar();
+    } catch (e) {
+      falar(e.message);
+    }
+  });
 
   $("salvar").addEventListener("click", async () => {
     try {

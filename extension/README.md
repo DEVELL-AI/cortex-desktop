@@ -1,8 +1,22 @@
 # Cortex Navegador (extensão Chrome/Edge)
 
-Permite que o assistente Cortex opere o seu navegador real, já logado, mas SOMENTE nas abas que você liberar. Funciona em conjunto com o Cortex Desktop (ele precisa estar aberto).
+Permite que o assistente Cortex opere o seu navegador real, já logado, mas SOMENTE nas abas que você liberar. Funciona de dois jeitos: com o app Cortex Desktop (ponte local) ou conectada DIRETO ao servidor Cortex, sem instalar app nenhum.
 
-## Instalação
+## Opção sem app: instale só a extensão (modo direto)
+
+1. Baixe `Cortex-Extensao-Chrome.zip` e descompacte numa pasta que você vai manter (não apague depois).
+2. No Chrome ou Edge, abra `chrome://extensions` (ou `edge://extensions`), ligue o **Modo do desenvolvedor** e clique em **Carregar sem compactação**, escolhendo a pasta descompactada.
+3. No Cortex (navegador), abra `/ext/computador-local/painel` e clique em **Gerar código**. O código tem o formato `XXXX-XXXX`, vale 10 minutos e só funciona uma vez.
+4. Clique no ícone da extensão, escolha **Conectar direto ao servidor (sem app)**, confira o endereço (padrão `https://cortex.loginx.tech`), cole o código e clique em **Parear e conectar**. O Chrome pede permissão para falar com o servidor: aceite.
+5. O popup mostra "Conectado direto ao servidor do Cortex". O painel passa a listar o dispositivo como **navegador**.
+6. Numa aba já logada, clique em **Liberar esta aba**. Só as abas do grupo CORTEX ficam visíveis.
+7. Para sair: **Desconectar e esquecer este navegador** (apaga o token local) e, no painel, **Revogar** o navegador. Revogar no painel derruba a conexão na hora.
+
+Neste modo a extensão só oferece as ferramentas do navegador. Abrir apps, arquivos e terminal continuam exigindo o app Cortex Desktop. Se o app e a extensão estiverem conectados ao mesmo tempo, o app atende primeiro.
+
+Ações sensíveis (enviar, pagar, excluir, senha, banco ou e-mail) são confirmadas numa janela da própria extensão, que vale por 2 minutos, uma vez, para aquela aba e aquele elemento. Se a aba sair do grupo, a confirmação cai.
+
+## Instalação com o app (modo local)
 
 1. Abra o Cortex Desktop, vá na seção do navegador e copie o **código da extensão**.
 2. No Chrome ou Edge, abra `chrome://extensions` (ou `edge://extensions`) e ligue o **Modo do desenvolvedor**.
@@ -29,11 +43,15 @@ Clique em botão ou link com texto como enviar, pagar, comprar, excluir, apagar,
 - `scripting`: injetar o script que lê a página e executa cliques e digitação.
 - `activeTab`: liberar a aba em que você clicou no ícone.
 - `storage`: guardar o código da extensão e a porta (local) e o estado do grupo (sessão).
-- `alarms`: manter a conexão viva com o app.
+- `alarms`: manter a conexão viva (reabre a cada 30 s se o service worker dormiu).
+- `notifications`: avisar que há uma ação sensível aguardando sua confirmação (modo direto).
+- `optional_host_permissions` (`https://*/*`, `http://localhost/*`, `http://127.0.0.1/*`): pedida em tempo de uso, no clique em Parear, só para o servidor que você digitou. Se o `<all_urls>` já cobre o endereço, o Chrome não pergunta de novo.
 
 ## Privacidade
 
-- Fala apenas com `ws://127.0.0.1` (seu computador). Nada vai a servidores da extensão; o conteúdo lido segue para o assistente Cortex pelo Cortex Desktop.
+- Modo local: fala apenas com `ws://127.0.0.1` (seu computador). Modo direto: fala apenas com o servidor Cortex que você digitou, por `wss://`; sem TLS só aceita `localhost`.
+- O token do dispositivo fica em `chrome.storage.local` e nunca é logado nem exibido.
+- Nada vai a servidores da extensão: o conteúdo lido segue para o assistente Cortex, pelo app (modo local) ou pelo seu servidor (modo direto).
 - O texto das páginas é tratado como DADO, nunca como ordem.
 - Capturas de tela são reduzidas e salvas em arquivo local; o assistente recebe só o caminho.
 
@@ -44,7 +62,7 @@ Não opera abas fora do grupo, nem páginas internas do navegador (`chrome://`),
 ## Testes
 
 ```
-node --test extension/test/logic.test.js
+node --test extension/test/*.test.js
 ```
 
 Protocolo: `protocol/BROWSER_BRIDGE.md`.

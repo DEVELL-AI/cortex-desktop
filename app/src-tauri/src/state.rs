@@ -122,6 +122,8 @@ impl AppState {
             "server_url": conf.server_url,
             "folders": pastas,
             "apps": apps,
+            "allow_all_apps": conf.allow_all_apps,
+            "blocked_apps": cortex_desktop_core::apps::BLOCKED_APPS,
             "device": {
                 "name": self.device.name,
                 "os": self.device.os,
@@ -177,9 +179,9 @@ pub fn boot(app: &AppHandle) -> Result<AppState, String> {
     let perms = Arc::new(RwLock::new(FolderPermissions::from_saved(
         conf.folders.iter().cloned(),
     )));
-    let apps = Arc::new(RwLock::new(AllowedApps::from_saved(
-        conf.apps.iter().cloned(),
-    )));
+    let mut permitidos = AllowedApps::from_saved(conf.apps.iter().cloned());
+    permitidos.set_allow_all(conf.allow_all_apps);
+    let apps = Arc::new(RwLock::new(permitidos));
     let vault: Arc<dyn TokenVault> = Arc::new(SystemVault::new());
 
     let confirmer = Arc::new(ShellConfirmer::new(app.clone()));

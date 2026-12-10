@@ -40,9 +40,9 @@ APP_TYPES = ("hello", "response", "event", "pong")
 
 # Nome da ferramenta do Cortex -> nome na rede
 TOOL_MAP = {
-    "javis_app_list": "app_list",
-    "javis_app_open": "app_open",
-    "javis_app_close": "app_close",
+    "desktop_app_list": "app_list",
+    "desktop_app_open": "app_open",
+    "desktop_app_close": "app_close",
     "local_file_read": "file_read",
     "local_file_write": "file_write",
     "local_file_list": "file_list",
@@ -313,7 +313,7 @@ def format_result(tool_name: str, wire_tool: str, payload: dict, args: Optional[
             "installed": installed[:200], "installed_total": len(installed),
             "running": running[:200],
             "hint": "Só apps com allowed=true podem ser abertos ou fechados; os outros o usuário precisa liberar no "
-                    "app Cortex Desktop. Use javis_app_open/javis_app_close com name igual a um nome da lista.",
+                    "app Cortex Desktop. Use desktop_app_open/desktop_app_close com name igual a um nome da lista.",
         }, ensure_ascii=False)
     if wire_tool == "app_open":
         name = res.get("name") or "o app"

@@ -75,6 +75,9 @@ pub struct AppConfig {
     /// Apps liberados pelo usuário (nomes normalizados).
     #[serde(default)]
     pub apps: Vec<String>,
+    /// Modo "liberar todos os apps" (menos a lista de bloqueio fixa).
+    #[serde(default)]
+    pub allow_all_apps: bool,
 }
 
 impl Default for AppConfig {
@@ -86,6 +89,7 @@ impl Default for AppConfig {
             paused: false,
             folders: Vec::new(),
             apps: Vec::new(),
+            allow_all_apps: false,
         }
     }
 }
@@ -260,6 +264,7 @@ mod tests {
             paused: true,
             folders: vec![PathBuf::from("/tmp/x")],
             apps: vec!["safari".into()],
+            allow_all_apps: true,
         };
         cfg.save(&path).unwrap();
         assert_eq!(AppConfig::load(&path).unwrap(), cfg);

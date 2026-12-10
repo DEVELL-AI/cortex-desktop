@@ -38,7 +38,10 @@ pub fn build(app: &AppHandle) -> Result<(), String> {
             "abrir" => show_main(app),
             "pausa" => toggle_pause(app),
             "registro" => open_log(app),
-            "sair" => app.exit(0),
+            "sair" => {
+                crate::ENCERRAR_DE_VEZ.store(true, std::sync::atomic::Ordering::SeqCst);
+                app.exit(0)
+            }
             _ => {}
         })
         .on_tray_icon_event(|bandeja, evento| {

@@ -67,10 +67,49 @@ pub fn valid_app_name(name: &str) -> bool {
             .any(|c| c.is_control() || c == '/' || c == '\\')
 }
 
-/// Apps que o usuário liberou para abrir e fechar. Tudo fora da lista é negado.
+/// Apps que NUNCA são liberados pelo modo "liberar todos os apps" (nomes
+/// normalizados). Dão acesso a comandos, senhas ou configurações do sistema e
+/// ao próprio Cortex Desktop. O usuário ainda pode liberar um deles de
+/// propósito, digitando o nome na lista individual.
+pub const BLOCKED_APPS: &[&str] = &[
+    "terminal",
+    "tabby",
+    "iterm",
+    "iterm2",
+    "powershell",
+    "windows powershell",
+    "cmd",
+    "command prompt",
+    "windows terminal",
+    "passwords",
+    "keychain access",
+    "system settings",
+    "system preferences",
+    "activity monitor",
+    "script editor",
+    "shortcuts",
+    "automator",
+    "console",
+    "task manager",
+    "registry editor",
+    "control panel",
+    "cortex desktop",
+    "cortex os",
+];
+
+/// `true` se o app está na lista de bloqueio fixa do modo "liberar todos".
+pub fn is_blocked_app(name: &str) -> bool {
+    let key = normalize_app_name(name);
+    BLOCKED_APPS.iter().any(|b| *b == key)
+}
+
+/// Apps que o usuário liberou para abrir e fechar. Tudo fora da lista é negado,
+/// a menos que o modo "liberar todos" esteja ligado (e mesmo assim os apps da
+/// lista de bloqueio continuam negados).
 #[derive(Debug, Clone, Default)]
 pub struct AllowedApps {
     names: Vec<String>,
+    allow_all: bool,
 }
 
 impl AllowedApps {
@@ -107,7 +146,22 @@ impl AllowedApps {
 
     pub fn is_allowed(&self, name: &str) -> bool {
         let key = normalize_app_name(name);
-        !key.is_empty() && self.names.iter().any(|n| normalize_app_name(n) == key)
+        if key.is_empty() {
+            return false;
+        }
+        if self.names.iter().any(|n| normalize_app_name(n) == key) {
+            return true;
+        }
+        self.allow_all && valid_app_name(name) && !is_blocked_app(name)
+    }
+
+    /// Liga ou desliga o modo "liberar todos os apps (menos os bloqueados)".
+    pub fn set_allow_all(&mut self, on: bool) {
+        self.allow_all = on;
+    }
+
+    pub fn allow_all(&self) -> bool {
+        self.allow_all
     }
 
     pub fn names(&self) -> &[String] {
@@ -292,6 +346,33 @@ mod tests {
         assert!(allowed.remove("NOTES"));
         assert!(!allowed.remove("Notes"));
         assert!(allowed.names().is_empty());
+    }
+
+    #[test]
+    fn allow_all_opens_everything_except_blocked() {
+        let mut allowed = AllowedApps::new();
+        assert!(!allowed.is_allowed("Calculator"));
+        allowed.set_allow_all(true);
+        assert!(allowed.allow_all());
+        assert!(allowed.is_allowed("Calculator"));
+        assert!(allowed.is_allowed("Google Chrome.app"));
+        for bloqueado in ["Terminal", "TERMINAL.app", "Passwords", "System Settings", "Cortex Desktop", "Tabby"] {
+            assert!(!allowed.is_allowed(bloqueado), "{bloqueado} deveria ficar bloqueado");
+        }
+        assert!(!allowed.is_allowed("../etc"));
+        assert!(!allowed.is_allowed(""));
+    }
+
+    #[test]
+    fn allow_all_off_by_default_and_explicit_entry_still_wins() {
+        let mut allowed = AllowedApps::new();
+        assert!(!allowed.allow_all());
+        // O usuário pode liberar de propósito um app da lista de bloqueio.
+        assert!(allowed.add("Terminal"));
+        assert!(allowed.is_allowed("terminal"));
+        allowed.set_allow_all(true);
+        allowed.set_allow_all(false);
+        assert!(!allowed.is_allowed("Calculator"));
     }
 
     #[test]

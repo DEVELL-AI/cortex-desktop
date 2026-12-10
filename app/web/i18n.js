@@ -20,6 +20,12 @@ const TEXTOS = {
     sec_apps: "Apps liberados",
     no_apps: "Nenhum app liberado. O Cortex nao abre nem fecha apps.",
     add_app: "Liberar app",
+    allow_all_apps: "Liberar todos os apps (menos os sensiveis)",
+    allow_all_hint:
+      "Terminal, Senhas, Ajustes do Sistema, Monitor de Atividade e o proprio Cortex Desktop continuam bloqueados.",
+    autostart: "Abrir o Cortex Desktop ao ligar o computador",
+    autostart_hint:
+      "Fechar a janela nao encerra o app: ele fica na barra superior, onde existe Encerrar de vez.",
     sec_log: "Registro local",
     refresh: "Atualizar",
     pause_hint:
@@ -70,6 +76,12 @@ const TEXTOS = {
     sec_apps: "Allowed apps",
     no_apps: "No app allowed. Cortex opens and closes no apps.",
     add_app: "Allow app",
+    allow_all_apps: "Allow all apps (except sensitive ones)",
+    allow_all_hint:
+      "Terminal, Passwords, System Settings, Activity Monitor and Cortex Desktop itself stay blocked.",
+    autostart: "Open Cortex Desktop when the computer starts",
+    autostart_hint:
+      "Closing the window does not quit the app: it stays in the menu bar, where Quit for good lives.",
     sec_log: "Local log",
     refresh: "Refresh",
     pause_hint:

@@ -12,13 +12,13 @@ author: Devell
 enabled: false
 # min_mode "full" é o nível mais restrito que o formato permite: o plugin lê e grava arquivos
 # e fecha apps no computador do dono. É o piso do plugin; o nível de cada ferramenta é
-# declarado no register(): local_file_* e javis_app_close em full, javis_app_open em safe,
-# javis_app_list em readonly.
+# declarado no register(): local_file_* e desktop_app_close em full, desktop_app_open em safe,
+# desktop_app_list em readonly.
 min_mode: full
 tools:
-  - javis_app_list
-  - javis_app_open
-  - javis_app_close
+  - desktop_app_list
+  - desktop_app_open
+  - desktop_app_close
   - local_file_read
   - local_file_write
   - local_file_list

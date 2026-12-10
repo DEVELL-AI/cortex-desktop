@@ -12,6 +12,7 @@ use cortex_desktop_core::apps::{normalize_app_name, valid_app_name};
 use cortex_desktop_core::config::{validate_server_url, Language};
 use serde_json::Value;
 use tauri::{AppHandle, Manager, State};
+use tauri_plugin_autostart::ManagerExt;
 use tauri_plugin_dialog::DialogExt;
 
 use crate::confirm::ask;
@@ -192,6 +193,34 @@ pub fn add_app(app: AppHandle, name: String) -> Result<Value, String> {
     Ok(app.state::<AppState>().snapshot())
 }
 
+/// Liga ou desliga o modo "liberar todos os apps" (a lista de bloqueio fixa
+/// continua valendo). Ligar pede confirmação numa janela do sistema.
+#[tauri::command]
+pub fn set_allow_all_apps(app: AppHandle, enabled: bool) -> Result<Value, String> {
+    if enabled {
+        let idioma = app.state::<AppState>().language();
+        let textos = i18n::texts(idioma);
+        let pergunta = match idioma {
+            Language::PtBr => "Liberar TODOS os apps para o Cortex abrir e fechar? Terminal, Senhas, Ajustes do Sistema e outros sensiveis continuam bloqueados.",
+            Language::En => "Allow Cortex to open and close ALL apps? Terminal, Passwords, System Settings and other sensitive apps stay blocked.",
+        };
+        if !ask(&app, pergunta.to_string(), textos) {
+            return Ok(app.state::<AppState>().snapshot());
+        }
+    }
+    let estado = app.state::<AppState>();
+    {
+        let mut apps = estado.apps.write().unwrap_or_else(|p| p.into_inner());
+        apps.set_allow_all(enabled);
+    }
+    {
+        let mut conf = estado.config.lock().unwrap_or_else(|p| p.into_inner());
+        conf.allow_all_apps = enabled;
+    }
+    estado.save_config()?;
+    Ok(app.state::<AppState>().snapshot())
+}
+
 /// Tira o app da lista liberada.
 #[tauri::command]
 pub fn remove_app(app: AppHandle, name: String) -> Result<Value, String> {
@@ -232,4 +261,22 @@ pub fn forget_device(app: AppHandle) -> Result<Value, String> {
 #[tauri::command]
 pub fn show_window(app: AppHandle) {
     crate::tray::show_main(&app);
+}
+
+/// Diz se o app abre sozinho quando o computador liga.
+#[tauri::command]
+pub fn get_autostart(app: AppHandle) -> bool {
+    app.autolaunch().is_enabled().unwrap_or(false)
+}
+
+/// Liga ou desliga a abertura automática ao iniciar o computador.
+#[tauri::command]
+pub fn set_autostart(app: AppHandle, enabled: bool) -> Result<bool, String> {
+    let auto = app.autolaunch();
+    if enabled {
+        auto.enable().map_err(|e| e.to_string())?;
+    } else {
+        auto.disable().map_err(|e| e.to_string())?;
+    }
+    Ok(auto.is_enabled().unwrap_or(false))
 }

@@ -99,11 +99,33 @@
           Nenhum app liberado. O Cortex nao abre nem fecha apps.
         </p>
         <div class="linha" style="margin-top: 10px">
+          <label style="display:flex;gap:8px;align-items:center">
+            <input id="liberar-todos" type="checkbox" />
+            <span data-i18n="allow_all_apps">Liberar todos os apps (menos os sensiveis)</span>
+          </label>
+        </div>
+        <p class="vazio" data-i18n="allow_all_hint">
+          Terminal, Senhas, Ajustes do Sistema, Monitor de Atividade e o proprio Cortex Desktop continuam bloqueados.
+        </p>
+        <div class="linha" style="margin-top: 10px">
           <input id="nome-app" type="text" placeholder="Safari, Excel, Spotify" />
           <button id="adicionar-app" type="button" data-i18n="add_app">
             Liberar app
           </button>
         </div>
+      </section>
+
+      <!-- Iniciar com o computador -->
+      <section id="sec-autostart">
+        <div class="linha">
+          <label style="display:flex;gap:8px;align-items:center">
+            <input id="abrir-ao-ligar" type="checkbox" />
+            <span data-i18n="autostart">Abrir o Cortex Desktop ao ligar o computador</span>
+          </label>
+        </div>
+        <p class="vazio" data-i18n="autostart_hint">
+          Fechar a janela nao encerra o app: ele fica na barra superior, onde existe Encerrar de vez.
+        </p>
       </section>
 
       <!-- Registro local -->

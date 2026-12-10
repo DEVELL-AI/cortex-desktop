@@ -21,7 +21,7 @@ OLD_DOCKER_NOTICE = ("O Cortex está rodando em Docker no servidor, não no seu 
                      "nem fechar apps na sua máquina. Para usar este recurso, rode o Cortex direto no computador "
                      "em que você está.")
 
-EXPECTED_MODES = {"javis_app_list": "readonly", "javis_app_open": "safe", "javis_app_close": "full",
+EXPECTED_MODES = {"desktop_app_list": "readonly", "desktop_app_open": "safe", "desktop_app_close": "full",
                   "local_file_read": "full", "local_file_write": "full", "local_file_list": "full"}
 
 
@@ -116,7 +116,7 @@ def test_register_declares_tools_modes_routes_and_unload(plugin, ctx):
     for name, t in ctx.tools.items():
         assert inspect.iscoroutinefunction(t["handler"]) and callable(t["check_fn"])
         assert t["schema"]["type"] == "object" and t["description"]
-    assert {k: v[1] for k, v in ctx.routes.items()} == {"pair": ("POST",), "status": ("GET",),
+    assert {k: v[1] for k, v in ctx.routes.items()} == {"painel": ("GET",), "pair": ("POST",), "status": ("GET",),
                                                         "revoke": ("POST",), "log": ("GET",)}
     assert len(ctx.unload) == 1 and plugin._hub().running
 
@@ -148,7 +148,7 @@ def test_server_failure_does_not_break_register_and_blocks_tools(plugin, tmp_pat
         for name in EXPECTED_MODES:
             assert "não está ativo" in c.tools[name]["check_fn"]()
         assert c.routes["status"][0](None, c)["ok"] is False
-        out = run(call_tool(c, "javis_app_list", {}))
+        out = run(call_tool(c, "desktop_app_list", {}))
         assert out.startswith("ERROR: [failed]") and "inativo" in out
     finally:
         busy.close()
@@ -169,7 +169,7 @@ def test_server_notice_headless_linux_and_default(plugin, monkeypatch):
 
 
 def test_check_fn_returns_notice_while_unpaired_and_none_after_pairing(plugin, ctx):
-    assert ctx.tools["javis_app_open"]["check_fn"]() == plugin.server_notice()
+    assert ctx.tools["desktop_app_open"]["check_fn"]() == plugin.server_notice()
     assert ctx.tools["local_file_read"]["check_fn"]() == plugin.FILES_NOTICE
     hub = plugin._hub()
     hub.store.redeem(hub.store.issue_code()["code"], "127.0.0.1", DEVICE)
@@ -186,7 +186,7 @@ def test_handlers_refuse_turns_that_are_not_the_owner(plugin, ctx, monkeypatch):
     # chatbot de cliente (la_chu False)
     guest = dict(OWNER, la_chu=False, kenh="zalo")
     monkeypatch.setitem(sys.modules, "turn_context", types.SimpleNamespace(current=lambda: guest))
-    assert "dono" in run(call_tool(ctx, "javis_app_open", {"name": "Chrome"}))
+    assert "dono" in run(call_tool(ctx, "desktop_app_open", {"name": "Chrome"}))
     # la_chu truthy mas não True também é recusado
     odd = dict(OWNER, la_chu="true")
     monkeypatch.setitem(sys.modules, "turn_context", types.SimpleNamespace(current=lambda: odd))
@@ -194,7 +194,7 @@ def test_handlers_refuse_turns_that_are_not_the_owner(plugin, ctx, monkeypatch):
 
 
 def test_unpaired_owner_gets_the_server_notice_from_the_handler(plugin, ctx, owner):
-    assert run(call_tool(ctx, "javis_app_open", {"name": "Chrome"})) == plugin.server_notice()
+    assert run(call_tool(ctx, "desktop_app_open", {"name": "Chrome"})) == plugin.server_notice()
     assert run(call_tool(ctx, "local_file_write", {"path": "/a", "content": "x"})) == plugin.FILES_NOTICE
 
 
@@ -224,7 +224,7 @@ def _pair_app(stack, ctx, plugin):
 def test_paired_but_offline_app_is_reported(plugin, ctx, owner):
     hub = plugin._hub()
     hub.store.redeem(hub.store.issue_code()["code"], "127.0.0.1", DEVICE)
-    out = run(call_tool(ctx, "javis_app_open", {"name": "Chrome"}))
+    out = run(call_tool(ctx, "desktop_app_open", {"name": "Chrome"}))
     assert out.startswith("ERROR: [failed]") and "não está conectado" in out
 
 
@@ -232,7 +232,7 @@ def test_app_open_is_routed_to_the_paired_app(plugin, ctx, owner):
     async def scenario():
         async with AsyncExitStack() as stack:
             ws = await _pair_app(stack, ctx, plugin)
-            call = asyncio.create_task(call_tool(ctx, "javis_app_open", {"name": "Chrome"}))
+            call = asyncio.create_task(call_tool(ctx, "desktop_app_open", {"name": "Chrome"}))
             req = await recv_request(ws)
             assert req["payload"]["tool"] == "app_open"
             assert req["payload"]["params"] == {"target": "Chrome", "kind": "name"}
@@ -281,7 +281,7 @@ def test_app_disconnecting_mid_call_is_reported_to_the_model(plugin, ctx, owner)
     async def scenario():
         async with AsyncExitStack() as stack:
             ws = await _pair_app(stack, ctx, plugin)
-            call = asyncio.create_task(call_tool(ctx, "javis_app_close", {"name": "Excel"}))
+            call = asyncio.create_task(call_tool(ctx, "desktop_app_close", {"name": "Excel"}))
             await recv_request(ws)
             await ws.close()
             out = await call

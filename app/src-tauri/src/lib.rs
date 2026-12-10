@@ -11,12 +11,22 @@ mod state;
 mod tray;
 mod vault_keyring;
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use tauri::Manager;
+
+/// Só vira `true` quando o usuário escolhe "Encerrar de vez" na bandeja.
+/// Qualquer outro pedido de saída (Cmd+Q, menu do app) é recusado.
+pub static ENCERRAR_DE_VEZ: AtomicBool = AtomicBool::new(false);
 
 /// Sobe a interface, a bandeja e a conexão.
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_autostart::init(
+            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+            None,
+        ))
         .setup(|app| {
             let handle = app.handle().clone();
             let estado = state::boot(&handle).map_err(Box::<dyn std::error::Error>::from)?;
@@ -45,9 +55,21 @@ pub fn run() {
             commands::remove_folder,
             commands::add_app,
             commands::remove_app,
+            commands::set_allow_all_apps,
+            commands::get_autostart,
+            commands::set_autostart,
             commands::forget_device,
             commands::show_window,
         ])
-        .run(tauri::generate_context!())
-        .expect("falha ao iniciar o Cortex Desktop");
+        .build(tauri::generate_context!())
+        .expect("falha ao iniciar o Cortex Desktop")
+        .run(|_app, evento| {
+            // Cmd+Q e o "Sair" do menu do app não encerram: o app segue na barra
+            // superior, e só ali existe "Encerrar de vez".
+            if let tauri::RunEvent::ExitRequested { api, .. } = evento {
+                if !ENCERRAR_DE_VEZ.load(Ordering::SeqCst) {
+                    api.prevent_exit();
+                }
+            }
+        });
 }

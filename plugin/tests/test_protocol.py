@@ -102,7 +102,7 @@ def test_parse_hello_strips_control_characters(P):
 
 # ---------- parâmetros das ferramentas ----------
 def test_tool_map_covers_all_six_tools(P):
-    assert set(P.TOOL_MAP) == {"javis_app_list", "javis_app_open", "javis_app_close",
+    assert set(P.TOOL_MAP) == {"desktop_app_list", "desktop_app_open", "desktop_app_close",
                                "local_file_read", "local_file_write", "local_file_list"}
     assert set(P.TOOL_MAP.values()) == set(P.WIRE_TOOLS)
 
@@ -112,18 +112,18 @@ def test_tool_map_covers_all_six_tools(P):
     ("/Users/ana/a.pdf", "path"), ("C:\\Users\\ana\\a.pdf", "path"), ("D:/x/a.txt", "path"),
 ])
 def test_app_open_infers_kind(P, name, kind):
-    wire, params = P.build_request("javis_app_open", {"name": name})
+    wire, params = P.build_request("desktop_app_open", {"name": name})
     assert wire == "app_open" and params == {"target": name, "kind": kind}
 
 
 def test_app_open_requires_name(P):
     with pytest.raises(P.ToolArgsError):
-        P.build_request("javis_app_open", {"name": "  "})
+        P.build_request("desktop_app_open", {"name": "  "})
 
 
 def test_app_close_force_defaults_false(P):
-    assert P.build_request("javis_app_close", {"name": "Excel"}) == ("app_close", {"name": "Excel", "force": False})
-    assert P.build_request("javis_app_close", {"name": "Excel", "force": True})[1]["force"] is True
+    assert P.build_request("desktop_app_close", {"name": "Excel"}) == ("app_close", {"name": "Excel", "force": False})
+    assert P.build_request("desktop_app_close", {"name": "Excel", "force": True})[1]["force"] is True
 
 
 @pytest.mark.parametrize("path", ["relativo/a.txt", "a.txt", "~/a.txt", "", None, "..\\a", "file:///a"])
@@ -204,11 +204,11 @@ def test_check_response_rejects_malformed(P, payload):
 
 
 def test_format_result_app_open_never_claims_unverified(P):
-    ok = P.format_result("javis_app_open", "app_open", {"ok": True, "result": {"opened": True, "verified": True, "name": "Chrome"}})
+    ok = P.format_result("desktop_app_open", "app_open", {"ok": True, "result": {"opened": True, "verified": True, "name": "Chrome"}})
     assert ok.startswith("[done]")
-    un = P.format_result("javis_app_open", "app_open", {"ok": True, "result": {"opened": True, "verified": False, "name": "Chrome"}})
+    un = P.format_result("desktop_app_open", "app_open", {"ok": True, "result": {"opened": True, "verified": False, "name": "Chrome"}})
     assert un.startswith("[unverified]") and "NUNCA" in un
-    bad = P.format_result("javis_app_open", "app_open", {"ok": True, "result": {"opened": False, "verified": False}})
+    bad = P.format_result("desktop_app_open", "app_open", {"ok": True, "result": {"opened": False, "verified": False}})
     assert bad.startswith("ERROR: [failed]")
 
 
@@ -228,7 +228,7 @@ def test_format_result_file_content_is_marked_as_data(P):
 def test_format_result_app_list_filters(P):
     payload = {"ok": True, "result": {"installed": [{"name": "Google Chrome", "allowed": True}, {"name": "Excel", "allowed": False}],
                                       "running": [{"name": "Chrome", "allowed": True}]}}
-    out = json.loads(P.format_result("javis_app_list", "app_list", payload, {"filter": "chrome"}))
+    out = json.loads(P.format_result("desktop_app_list", "app_list", payload, {"filter": "chrome"}))
     assert [i["name"] for i in out["installed"]] == ["Google Chrome"]
 
 
@@ -249,7 +249,7 @@ def test_server_messages_validate_against_schema(P, schema_validator):
 
 
 def test_built_requests_validate_against_schema(P, schema_validator):
-    cases = [("javis_app_list", {}), ("javis_app_open", {"name": "https://a.com"}), ("javis_app_close", {"name": "Excel"}),
+    cases = [("desktop_app_list", {}), ("desktop_app_open", {"name": "https://a.com"}), ("desktop_app_close", {"name": "Excel"}),
              ("local_file_read", {"path": "/a"}), ("local_file_write", {"path": "/a", "content": "x"}),
              ("local_file_list", {"path": "/a"})]
     for tool, args in cases:

@@ -110,7 +110,8 @@ function pintar(snap) {
     li.appendChild(botao);
     listaApps.appendChild(li);
   });
-  mostrar("vazio-apps", apps.length === 0);
+  mostrar("vazio-apps", apps.length === 0 && !snap.allow_all_apps);
+  $("liberar-todos").checked = !!snap.allow_all_apps;
 
   // Registro
   $("log").textContent = (snap.log || []).join("\n");
@@ -188,6 +189,24 @@ function ligarEventos() {
       erro();
     }
   });
+
+  $("liberar-todos").addEventListener("change", async (ev) => {
+    // O Rust pede a confirmacao e devolve o estado real; a caixa segue o estado.
+    await acao(invoke("set_allow_all_apps", { enabled: ev.target.checked }));
+  });
+
+  $("abrir-ao-ligar").addEventListener("change", async (ev) => {
+    try {
+      ev.target.checked = await invoke("set_autostart", { enabled: ev.target.checked });
+    } catch (e) {
+      erro();
+    }
+  });
+  invoke("get_autostart")
+    .then((ligado) => {
+      $("abrir-ao-ligar").checked = !!ligado;
+    })
+    .catch(() => {});
 
   $("adicionar-app").addEventListener("click", async () => {
     const nome = $("nome-app").value.trim();

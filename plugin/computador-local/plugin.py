@@ -1,9 +1,9 @@
 """Plugin 'Computador local': liga o Cortex ao app Cortex Desktop (Mac/Windows) pareado.
 
 Seis ferramentas, três níveis de permissão (o piso do plugin é `full`, o mais restrito que o formato permite):
-  - javis_app_list    readonly  apps instalados e em execução no computador pareado
-  - javis_app_open    safe      abre app, URL http(s) ou caminho (o app só abre o que o usuário liberou)
-  - javis_app_close   full      fecha app
+  - desktop_app_list    readonly  apps instalados e em execução no computador pareado
+  - desktop_app_open    safe      abre app, URL http(s) ou caminho (o app só abre o que o usuário liberou)
+  - desktop_app_close   full      fecha app
   - local_file_read   full      lê arquivo (só em pasta liberada no app)
   - local_file_write  full      grava arquivo (só em pasta liberada, pode pedir confirmação na tela)
   - local_file_list   full      lista pasta (só em pasta liberada)
@@ -17,8 +17,7 @@ Ciclo de vida: o plugin é recarregado a cada reconstrução do cache e `registe
 (servidor de socket, códigos) fica num holder FORA deste módulo e é fechado em `on_unload`.
 Pareamento só por rota HTTP com a sessão do dashboard (`/ext/computador-local/...`), nunca por ferramenta do modelo.
 
-AVISO: o desktop-apps (embutido, ligado por padrão) registra os mesmos nomes javis_app_*; o Cortex fica com o
-primeiro que carregar. Para este plugin atender javis_app_*, desligue o desktop-apps. local_file_* funcionam sempre.
+NOTA: os tools de app usam o prefixo desktop_app_ para não colidir com os javis_app_* do desktop-apps (servidor).
 """
 from __future__ import annotations
 
@@ -213,6 +212,55 @@ def _need_hub():
     return hub, None
 
 
+_PAINEL_HTML = """<!doctype html><html lang="pt-BR"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>Computador local - Cortex</title>
+<style>
+body{font-family:system-ui,sans-serif;background:#f6f7f9;color:#1c2330;margin:0;display:flex;justify-content:center;padding:32px}
+.card{background:#fff;border-radius:14px;box-shadow:0 2px 12px #0001;padding:28px;max-width:520px;width:100%}
+h1{font-size:20px;margin:0 0 4px}p{color:#5b6677;margin:6px 0 16px}
+button{font-size:16px;padding:12px 20px;border:0;border-radius:10px;background:#2563eb;color:#fff;cursor:pointer;margin-right:8px}
+button.sec{background:#e5e8ee;color:#1c2330}button:disabled{opacity:.5}
+#codigo{font-size:40px;letter-spacing:6px;font-weight:700;text-align:center;margin:18px 0 4px;font-family:ui-monospace,monospace}
+#info{text-align:center;color:#5b6677;font-size:14px}#st{margin-top:18px;font-size:15px;line-height:1.6}
+.ok{color:#15803d}.no{color:#b45309}code{background:#eef0f4;padding:2px 6px;border-radius:6px}
+</style></head><body><div class="card">
+<h1>Computador local</h1><p>Pareie o app Cortex Desktop (Mac ou Windows) com este Cortex.</p>
+<button id="gerar">Gerar código de pareamento</button><button id="rev" class="sec">Desparear</button>
+<div id="codigo"></div><div id="info"></div>
+<p style="margin-top:18px">No app, informe o endereço <code id="end"></code> e digite o código.</p>
+<div id="st"></div></div>
+<script>
+const base='/ext/computador-local/';
+document.getElementById('end').textContent='wss://'+location.host+'/desktop';
+let t=null;
+function fmt(c){return c&&c.length===8?c.slice(0,4)+'-'+c.slice(4):c}
+async function status(){try{const r=await(await fetch(base+'status')).json();
+ if(!r.ok){document.getElementById('st').innerHTML='<span class="no">'+(r.error||'indisponível')+'</span>';return}
+ const d=r.device;let h='';
+ h+=r.listening?'<span class="ok">Servidor do protocolo ativo</span><br>':'<span class="no">Servidor do protocolo parado</span><br>';
+ h+=r.paired?('Dispositivo pareado'+(d&&d.name?': <b>'+d.name+'</b>':'')+'<br>'):'Nenhum dispositivo pareado<br>';
+ if(r.paired)h+=r.connected?'<span class="ok">App conectado agora</span>'+(r.paused?' (pausado)':'')+'<br>':'<span class="no">App fora do ar agora</span><br>';
+ document.getElementById('st').innerHTML=h;}catch(e){}}
+document.getElementById('gerar').onclick=async()=>{
+ const b=document.getElementById('gerar');b.disabled=true;
+ try{const r=await(await fetch(base+'pair',{method:'POST',credentials:'include'})).json();
+  if(!r.ok){document.getElementById('codigo').textContent='';document.getElementById('info').textContent=r.error||'erro';}
+  else{document.getElementById('codigo').textContent=fmt(r.code);
+   let s=r.expires_in_s;clearInterval(t);const upd=()=>{if(s<=0){clearInterval(t);document.getElementById('codigo').textContent='';document.getElementById('info').textContent='Código expirado. Gere outro.';return}
+    document.getElementById('info').textContent='Vale por mais '+Math.floor(s/60)+'min '+String(s%60).padStart(2,'0')+'s, uso único';s--};upd();t=setInterval(upd,1000);}
+ }catch(e){document.getElementById('info').textContent='Falha ao gerar o código.'}
+ b.disabled=false;status();};
+document.getElementById('rev').onclick=async()=>{
+ if(!confirm('Desparear o computador? O app precisará de novo código.'))return;
+ await fetch(base+'revoke',{method:'POST',credentials:'include'});status();};
+status();setInterval(status,5000);
+</script></body></html>"""
+
+
+def _route_painel(request, ctx):
+    return _PAINEL_HTML
+
+
 def _route_pair(request, ctx):
     hub, err = _need_hub()
     if err:
@@ -251,24 +299,24 @@ def register(ctx):
     ctx.on_unload(_shutdown)
 
     ctx.register_tool(
-        name="javis_app_list",
+        name="desktop_app_list",
         description=("Lista os apps instalados e em execução no COMPUTADOR PAREADO do usuário (app Cortex Desktop). "
                      "Use antes de abrir ou fechar se não tiver certeza do nome. filter: filtra por texto (opcional)."),
-        handler=_handler_for("javis_app_list"), min_mode="readonly", check_fn=_make_check("javis_app_list"),
+        handler=_handler_for("desktop_app_list"), min_mode="readonly", check_fn=_make_check("desktop_app_list"),
         schema={"type": "object", "properties": {"filter": {"type": "string"}}},
     )
     ctx.register_tool(
-        name="javis_app_open",
+        name="desktop_app_open",
         description=("ABRE um app, endereço web (http/https) ou arquivo no COMPUTADOR PAREADO do usuário. name: nome do "
                      "app, URL ou caminho absoluto. Só abre o que o usuário liberou no app. " + _OUTCOME_RULE),
-        handler=_handler_for("javis_app_open"), min_mode="safe", check_fn=_make_check("javis_app_open"),
+        handler=_handler_for("desktop_app_open"), min_mode="safe", check_fn=_make_check("desktop_app_open"),
         schema={"type": "object", "properties": {"name": {"type": "string"}}, "required": ["name"]},
     )
     ctx.register_tool(
-        name="javis_app_close",
+        name="desktop_app_close",
         description=("FECHA um app em execução no COMPUTADOR PAREADO do usuário. name: nome do app. Fecha de forma "
                      "educada; force=true só se o usuário pedir para forçar. " + _OUTCOME_RULE),
-        handler=_handler_for("javis_app_close"), min_mode="full", check_fn=_make_check("javis_app_close"),
+        handler=_handler_for("desktop_app_close"), min_mode="full", check_fn=_make_check("desktop_app_close"),
         schema={"type": "object", "properties": {"name": {"type": "string"}, "force": {"type": "boolean"}},
                 "required": ["name"]},
     )
@@ -302,6 +350,7 @@ def register(ctx):
                 "required": ["path"]},
     )
 
+    ctx.register_http("painel", _route_painel, methods=("GET",))
     ctx.register_http("pair", _route_pair, methods=("POST",))
     ctx.register_http("status", _route_status, methods=("GET",))
     ctx.register_http("revoke", _route_revoke, methods=("POST",))

@@ -158,3 +158,7 @@ A pasta `extension/` não tem build: é carregada direto em Chrome/Edge (`chrome
 ```
 node --test extension/test/logic.test.js
 ```
+
+## Terminal
+
+O módulo `app/core/src/terminal.rs` (classificador de risco e executor) não depende do Tauri e é testado no Linux com `cargo test -p cortex-desktop-core terminal`. Os testes só usam `echo` e `sleep`: nenhum comando destrutivo é executado de verdade. A execução real no macOS (zsh) e no Windows (PowerShell) só é validada no roteiro manual em `reports/teste-do-master.md`, pois o CI cobre apenas o Linux.

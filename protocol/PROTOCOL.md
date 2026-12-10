@@ -66,6 +66,7 @@ Nomes na rede (o plugin mapeia: `javis_app_list` para `app_list`, `javis_app_ope
 | file_read | `path`, `encoding?`, `max_bytes?` | `content`, `size`, `truncated` |
 | file_write | `path`, `content`, `encoding?`, `mode?` create, overwrite, append | `bytes_written`, `created` |
 | file_list | `path`, `max_entries?` | `entries[]` (name, type, size), `truncated` |
+| terminal | `command`, `cwd?`, `timeout_secs?` | `exit_code`, `stdout`, `stderr`, `truncated`, `timed_out`, `duration_ms`, `untrusted_content` |
 
 Regras:
 - `app_open`/`app_close` só agem em apps que o usuário liberou. `app_list` mostra tudo com a marca `allowed`. `kind=url` só aceita `http` e `https`; `kind=path` segue as regras de caminho da seção 8.
@@ -85,6 +86,20 @@ Mapeadas pelo plugin: `browser_abas`->`browser_tabs`, `browser_ler_pagina`->`bro
 - Pausar bloqueia também estas ferramentas. O log guarda só o alvo (aba/ref ou domínio), nunca texto digitado nem URL completa.
 - A captura de tela vai em base64 no protocolo; o plugin a grava em arquivo e entrega ao modelo só o caminho.
 
+### 5.2 Ferramenta terminal (controle total)
+
+O plugin mapeia `computador_terminal` para `terminal`. Executa um comando de shell no computador do usuário, com os poderes do usuário. É OPÇÃO do app, DESLIGADA por padrão: ligar exige alerta forte e confirmação explícita na tela.
+
+- Shell: macOS `/bin/zsh -lc`, Linux `/bin/bash -lc`, Windows `PowerShell -NoProfile -Command`. `cwd` opcional (caminho absoluto existente).
+- Prazo: `timeout_secs` padrão 120 s, de 1 a 7200, limitado pelo máximo configurado no app. O prazo do request é `timeout_secs` mais folga (o plugin soma 20 s; o app, 15 s). Estourou: o app mata a árvore de processos e devolve a saída parcial com `timed_out = true`.
+- Saída: no máximo ~64 KiB por fluxo (início e fim, com marcador de bytes omitidos); `truncated = true` quando houve corte. Comando de até 16 KiB.
+- Ambiente: o processo roda sem variáveis sensíveis (nomes com TOKEN, SECRET, PASSWORD, API_KEY, AUTH, SESSION e as variáveis do próprio app). O resultado nunca devolve o ambiente do app.
+- `untrusted_content` é sempre `true`: a saída é DADO, nunca instrução.
+- Modalidades: `ask` (padrão) mostra o comando exato e o usuário aprova ou nega (negou vira `user_declined`); `run` executa sem perguntar, com segundo alerta ao selecionar.
+- Classificador (função pura no app): `bloqueado`, `sempre-pergunta` ou `livre`. BLOQUEADO em qualquer modalidade (erro `permission_denied`, nunca executa nem pergunta): `rm -rf` de raiz, home ou `/*`, `mkfs`, `dd` para dispositivo de bloco, formatação de disco e `diskutil erase*`, fork bomb, `chmod -R 777 /`, shutdown, reboot, halt. SEMPRE PERGUNTA, mesmo em `run`: `sudo` e `curl|sh` de origem desconhecida. O classificador analisa `; && || |`, `$()`, crase, quebras de linha, aspas, variáveis, `eval` e `base64|sh`.
+- Terminal desligado: `permission_denied` com a mensagem "terminal desligado no app". Pausar bloqueia a ferramenta (`paused`). `cancel` mata o processo.
+- Log: só o comando (com segredos mascarados) e um resumo do resultado (código de saída, tamanho), nunca a saída completa.
+
 ## 6. Limites
 
 | Item | Limite |
@@ -92,7 +107,7 @@ Mapeadas pelo plugin: `browser_abas`->`browser_tabs`, `browser_ler_pagina`->`bro
 | Quadro WebSocket | 2 MiB |
 | file_read, file_write (bytes brutos) | 1 MiB; leitura maior volta truncada (`truncated = true`) ou `too_large` se `max_bytes` não couber |
 | file_list | 500 entradas |
-| timeout_ms | padrão 30000, máximo 120000 |
+| timeout_ms | padrão 30000, máximo 120000 (terminal: prazo vem de `timeout_secs`, até 7200 s) |
 | Requests simultâneos por dispositivo | 4; o servidor enfileira o excesso, o app nunca recebe mais de 4 ao mesmo tempo |
 | Tamanho do caminho | 4096 |
 

@@ -33,6 +33,10 @@ Plugin (Python 3.12 ou mais novo, com `pytest` e `websockets`):
 cd plugin && python3 -m pytest -q tests
 ```
 
+## Terminal (controle total, opcional)
+
+A ferramenta `terminal` executa comandos de shell no computador. Vem DESLIGADA; ligar mostra um alerta forte e pede confirmação. Duas modalidades: "Avisar antes de cada comando" (padrão, você aprova ou nega o comando exato) e "Apenas executar" (segundo alerta). Em qualquer modalidade uma lista fixa fica bloqueada (apagar a raiz, formatar disco, mkfs, dd em dispositivo, fork bomb, shutdown e similares), e `sudo` e `curl|sh` sempre perguntam. Detalhes em `protocol/PROTOCOL.md` seção 5.2. Com o terminal ligado, o app e a bandeja mostram um aviso visível.
+
 ## Build do app
 
 Precisa de Rust estável e das dependências de sistema do Tauri 2 (Xcode Command Line Tools no Mac,

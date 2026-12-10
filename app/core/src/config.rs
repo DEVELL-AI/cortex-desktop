@@ -78,6 +78,23 @@ pub struct AppConfig {
     /// Modo "liberar todos os apps" (menos a lista de bloqueio fixa).
     #[serde(default)]
     pub allow_all_apps: bool,
+    /// Ponte local com a extensão do navegador (127.0.0.1). Ligada por padrão.
+    #[serde(default = "default_bridge_enabled")]
+    pub browser_bridge_enabled: bool,
+    /// Porta da ponte da extensão (só 127.0.0.1).
+    #[serde(default = "default_bridge_port")]
+    pub browser_bridge_port: u16,
+}
+
+/// Porta padrão da ponte da extensão do navegador.
+pub const DEFAULT_BRIDGE_PORT: u16 = 47891;
+
+fn default_bridge_enabled() -> bool {
+    true
+}
+
+fn default_bridge_port() -> u16 {
+    DEFAULT_BRIDGE_PORT
 }
 
 impl Default for AppConfig {
@@ -90,6 +107,8 @@ impl Default for AppConfig {
             folders: Vec::new(),
             apps: Vec::new(),
             allow_all_apps: false,
+            browser_bridge_enabled: true,
+            browser_bridge_port: DEFAULT_BRIDGE_PORT,
         }
     }
 }
@@ -265,6 +284,8 @@ mod tests {
             folders: vec![PathBuf::from("/tmp/x")],
             apps: vec!["safari".into()],
             allow_all_apps: true,
+            browser_bridge_enabled: false,
+            browser_bridge_port: 50000,
         };
         cfg.save(&path).unwrap();
         assert_eq!(AppConfig::load(&path).unwrap(), cfg);
@@ -288,6 +309,9 @@ mod tests {
         assert_eq!(cfg.language, Language::PtBr);
         assert!(cfg.apps.is_empty());
         assert!(cfg.server_host.is_empty());
+        // A ponte da extensão vem ligada, na porta padrão, em configuração antiga.
+        assert!(cfg.browser_bridge_enabled);
+        assert_eq!(cfg.browser_bridge_port, DEFAULT_BRIDGE_PORT);
     }
 
     #[test]

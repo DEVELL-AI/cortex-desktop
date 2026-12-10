@@ -2,7 +2,7 @@
 //!
 //! O shell só liga o núcleo (`cortex-desktop-core`) à interface, à bandeja e ao
 //! cofre do sistema. Toda a regra de segurança fica no núcleo, que é testado sem
-//! Tauri. Nenhuma porta é aberta: o app só abre conexão de saída para o Cortex.
+//! Tauri. A única porta aberta é a da extensão do navegador, só em 127.0.0.1.
 
 mod commands;
 mod confirm;
@@ -33,6 +33,7 @@ pub fn run() {
             handle.manage(estado);
             tray::build(&handle).map_err(Box::<dyn std::error::Error>::from)?;
             state::restart_client(&handle);
+            state::restart_bridge(&handle);
             Ok(())
         })
         .on_window_event(|janela, evento| {
@@ -60,6 +61,8 @@ pub fn run() {
             commands::set_autostart,
             commands::forget_device,
             commands::show_window,
+            commands::regenerate_ext_code,
+            commands::set_browser_bridge,
         ])
         .build(tauri::generate_context!())
         .expect("falha ao iniciar o Cortex Desktop")

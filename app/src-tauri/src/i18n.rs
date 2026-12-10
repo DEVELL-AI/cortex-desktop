@@ -42,6 +42,7 @@ pub struct ShellTexts {
     pub confirm_append_file: &'static str,
     pub confirm_open_url: &'static str,
     pub confirm_open_path: &'static str,
+    pub confirm_browser_action: &'static str,
     pub confirm_requester: &'static str,
     pub confirm_accept: &'static str,
     pub confirm_refuse: &'static str,
@@ -76,6 +77,7 @@ const PT_BR: ShellTexts = ShellTexts {
     confirm_append_file: "Acrescentar ao fim do arquivo",
     confirm_open_url: "Abrir endereço no navegador",
     confirm_open_path: "Abrir arquivo ou pasta",
+    confirm_browser_action: "Ação sensível no navegador (aba do grupo CORTEX)",
     confirm_requester: "Pedido de",
     confirm_accept: "Permitir",
     confirm_refuse: "Recusar",
@@ -108,6 +110,7 @@ const EN: ShellTexts = ShellTexts {
     confirm_append_file: "Append to the end of the file",
     confirm_open_url: "Open address in the browser",
     confirm_open_path: "Open file or folder",
+    confirm_browser_action: "Sensitive action in the browser (CORTEX group tab)",
     confirm_requester: "Requested by",
     confirm_accept: "Allow",
     confirm_refuse: "Decline",
@@ -153,6 +156,7 @@ pub fn confirm_line(language: Language, action: ConfirmAction) -> &'static str {
         ConfirmAction::AppendFile => t.confirm_append_file,
         ConfirmAction::OpenUrl => t.confirm_open_url,
         ConfirmAction::OpenPath => t.confirm_open_path,
+        ConfirmAction::BrowserAction => t.confirm_browser_action,
     }
 }
 
@@ -203,6 +207,7 @@ mod tests {
             t.confirm_append_file,
             t.confirm_open_url,
             t.confirm_open_path,
+            t.confirm_browser_action,
             t.confirm_requester,
             t.confirm_accept,
             t.confirm_refuse,
@@ -254,6 +259,7 @@ mod tests {
             ConfirmAction::AppendFile,
             ConfirmAction::OpenUrl,
             ConfirmAction::OpenPath,
+            ConfirmAction::BrowserAction,
         ] {
             for idioma in [Language::PtBr, Language::En] {
                 assert!(!confirm_line(idioma, acao).trim().is_empty());

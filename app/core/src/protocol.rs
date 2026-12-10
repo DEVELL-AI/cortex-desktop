@@ -51,6 +51,15 @@ pub enum Tool {
     FileRead,
     FileWrite,
     FileList,
+    BrowserTabs,
+    BrowserRead,
+    BrowserClick,
+    BrowserType,
+    BrowserScroll,
+    BrowserNavigate,
+    BrowserOpen,
+    BrowserScreenshot,
+    BrowserClose,
 }
 
 impl Tool {
@@ -62,7 +71,37 @@ impl Tool {
             Tool::FileRead => "file_read",
             Tool::FileWrite => "file_write",
             Tool::FileList => "file_list",
+            Tool::BrowserTabs => "browser_tabs",
+            Tool::BrowserRead => "browser_read",
+            Tool::BrowserClick => "browser_click",
+            Tool::BrowserType => "browser_type",
+            Tool::BrowserScroll => "browser_scroll",
+            Tool::BrowserNavigate => "browser_navigate",
+            Tool::BrowserOpen => "browser_open",
+            Tool::BrowserScreenshot => "browser_screenshot",
+            Tool::BrowserClose => "browser_close",
         }
+    }
+
+    /// Operação equivalente na ponte da extensão (`protocol/BROWSER_BRIDGE.md`).
+    /// `None` para as ferramentas que não passam pelo navegador.
+    pub fn browser_op(self) -> Option<&'static str> {
+        Some(match self {
+            Tool::BrowserTabs => "tabs_list",
+            Tool::BrowserRead => "tab_read",
+            Tool::BrowserClick => "tab_click",
+            Tool::BrowserType => "tab_type",
+            Tool::BrowserScroll => "tab_scroll",
+            Tool::BrowserNavigate => "tab_navigate",
+            Tool::BrowserOpen => "tab_open",
+            Tool::BrowserScreenshot => "tab_screenshot",
+            Tool::BrowserClose => "tab_close",
+            _ => return None,
+        })
+    }
+
+    pub fn is_browser(self) -> bool {
+        self.browser_op().is_some()
     }
 
     pub fn parse(name: &str) -> Option<Tool> {
@@ -73,6 +112,15 @@ impl Tool {
             "file_read" => Tool::FileRead,
             "file_write" => Tool::FileWrite,
             "file_list" => Tool::FileList,
+            "browser_tabs" => Tool::BrowserTabs,
+            "browser_read" => Tool::BrowserRead,
+            "browser_click" => Tool::BrowserClick,
+            "browser_type" => Tool::BrowserType,
+            "browser_scroll" => Tool::BrowserScroll,
+            "browser_navigate" => Tool::BrowserNavigate,
+            "browser_open" => Tool::BrowserOpen,
+            "browser_screenshot" => Tool::BrowserScreenshot,
+            "browser_close" => Tool::BrowserClose,
             _ => return None,
         })
     }
@@ -93,6 +141,10 @@ pub enum ErrorCode {
     UserDeclined,
     UnsupportedTool,
     Cancelled,
+    /// A extensão do navegador não está conectada (ou a ponte está desligada).
+    BrowserNotConnected,
+    /// A referência de elemento não vale mais (a página mudou ou navegou).
+    StaleRef,
     Internal,
 }
 
@@ -111,6 +163,8 @@ impl ErrorCode {
             ErrorCode::UserDeclined => "user_declined",
             ErrorCode::UnsupportedTool => "unsupported_tool",
             ErrorCode::Cancelled => "cancelled",
+            ErrorCode::BrowserNotConnected => "browser_not_connected",
+            ErrorCode::StaleRef => "stale_ref",
             ErrorCode::Internal => "internal",
         }
     }
@@ -605,8 +659,18 @@ mod tests {
             Tool::FileRead,
             Tool::FileWrite,
             Tool::FileList,
+            Tool::BrowserTabs,
+            Tool::BrowserRead,
+            Tool::BrowserClick,
+            Tool::BrowserType,
+            Tool::BrowserScroll,
+            Tool::BrowserNavigate,
+            Tool::BrowserOpen,
+            Tool::BrowserScreenshot,
+            Tool::BrowserClose,
         ] {
             assert_eq!(Tool::parse(tool.as_str()), Some(tool));
+            assert_eq!(tool.is_browser(), tool.as_str().starts_with("browser_"));
         }
         assert_eq!(Tool::parse("local_run"), None);
     }

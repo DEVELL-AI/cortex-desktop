@@ -280,3 +280,33 @@ pub fn set_autostart(app: AppHandle, enabled: bool) -> Result<bool, String> {
     }
     Ok(auto.is_enabled().unwrap_or(false))
 }
+
+/// Gera um código novo para a extensão. O código antigo deixa de valer e a
+/// extensão conectada é desconectada na hora.
+#[tauri::command]
+pub fn regenerate_ext_code(app: AppHandle) -> Result<Value, String> {
+    let estado = app.state::<AppState>();
+    let novo = cortex_desktop_core::browser_bridge::generate_code().map_err(|e| e.to_string())?;
+    cortex_desktop_core::browser_bridge::save_code(&estado.ext_code_path, &novo)
+        .map_err(|e| e.to_string())?;
+    estado.bridge.rotate_code(novo);
+    state::emit_browser(&app);
+    Ok(app.state::<AppState>().snapshot())
+}
+
+/// Liga ou desliga a ponte com a extensão e define a porta local.
+#[tauri::command]
+pub fn set_browser_bridge(app: AppHandle, enabled: bool, port: u16) -> Result<Value, String> {
+    if port < 1024 {
+        return Err("a porta deve estar entre 1024 e 65535".to_string());
+    }
+    {
+        let estado = app.state::<AppState>();
+        let mut conf = estado.config.lock().unwrap_or_else(|p| p.into_inner());
+        conf.browser_bridge_enabled = enabled;
+        conf.browser_bridge_port = port;
+    }
+    app.state::<AppState>().save_config()?;
+    state::restart_bridge(&app);
+    Ok(app.state::<AppState>().snapshot())
+}

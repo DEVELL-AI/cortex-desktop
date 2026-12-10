@@ -7,6 +7,8 @@
 
 pub mod apps;
 pub mod backoff;
+pub mod browser_bridge;
+pub mod browser_tools;
 pub mod client;
 pub mod client_state_machine;
 pub mod config;

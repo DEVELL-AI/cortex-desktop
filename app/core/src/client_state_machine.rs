@@ -106,10 +106,27 @@ pub fn pause_verdict(tool: Tool, effect: Effect) -> PauseVerdict {
     match (tool, effect) {
         (_, Effect::NotStarted) => PauseVerdict::Refuse,
         // Só ferramentas que mudam o computador têm o caso "aplicado".
-        (Tool::FileWrite | Tool::AppOpen | Tool::AppClose, Effect::Started) => {
-            PauseVerdict::AppliedThenPaused
-        }
-        (Tool::AppList | Tool::FileRead | Tool::FileList, Effect::Started) => PauseVerdict::Refuse,
+        (
+            Tool::FileWrite
+            | Tool::AppOpen
+            | Tool::AppClose
+            | Tool::BrowserClick
+            | Tool::BrowserType
+            | Tool::BrowserNavigate
+            | Tool::BrowserOpen
+            | Tool::BrowserClose,
+            Effect::Started,
+        ) => PauseVerdict::AppliedThenPaused,
+        (
+            Tool::AppList
+            | Tool::FileRead
+            | Tool::FileList
+            | Tool::BrowserTabs
+            | Tool::BrowserRead
+            | Tool::BrowserScroll
+            | Tool::BrowserScreenshot,
+            Effect::Started,
+        ) => PauseVerdict::Refuse,
     }
 }
 

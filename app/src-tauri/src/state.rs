@@ -12,6 +12,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, RwLock};
 
 use cortex_desktop_core::apps::AllowedApps;
+use cortex_desktop_core::browser_bridge::{self, BridgeServer, BrowserBridge};
 use cortex_desktop_core::client::{Client, ClientSettings, PairingReason, Status, StatusSink};
 use cortex_desktop_core::config::{AppConfig, Language};
 use cortex_desktop_core::handlers::{Dispatcher, DispatcherOptions};
@@ -42,6 +43,15 @@ pub struct AppState {
     pub device: DeviceInfo,
     /// Cliente da conexão atual; trocado quando o endereço do servidor muda.
     pub client: Mutex<Option<Arc<Client>>>,
+    /// Ponte com a extensão do navegador (sempre existe; o servidor local só
+    /// sobe quando `browser_bridge_enabled` está ligado).
+    pub bridge: Arc<BrowserBridge>,
+    /// Arquivo do código da extensão (fora do config.json, permissão 0600).
+    pub ext_code_path: PathBuf,
+    /// Servidor local da ponte, enquanto estiver no ar.
+    pub bridge_server: Mutex<Option<BridgeServer>>,
+    /// Último erro ao subir o servidor local (porta ocupada, por exemplo).
+    pub bridge_error: Mutex<Option<String>>,
 }
 
 impl AppState {
@@ -114,6 +124,17 @@ impl AppState {
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .clone();
+        let ponte = self.bridge.status();
+        let ponte_erro = self
+            .bridge_error
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone();
+        let ponte_no_ar = self
+            .bridge_server
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .is_some();
         json!({
             "status": status_json(&status),
             "status_label": i18n::status_label(conf.language, &status),
@@ -128,6 +149,16 @@ impl AppState {
                 "name": self.device.name,
                 "os": self.device.os,
                 "app_version": self.device.app_version,
+            },
+            "browser": {
+                "enabled": conf.browser_bridge_enabled,
+                "port": conf.browser_bridge_port,
+                "listening": ponte_no_ar,
+                "connected": ponte.connected,
+                "tabs": ponte.tabs,
+                "ext_version": ponte.ext_version,
+                "code": self.bridge.code().expose(),
+                "error": ponte_erro,
             },
             "log": self.tail_log(60),
         })
@@ -195,6 +226,16 @@ pub fn boot(app: &AppHandle) -> Result<AppState, String> {
         DispatcherOptions::default(),
     ));
 
+    // Ponte com a extensão do navegador: o código fica em arquivo próprio.
+    let ext_code_path = base.join("ext-code");
+    let codigo = browser_bridge::load_or_create_code(&ext_code_path)
+        .or_else(|_| browser_bridge::generate_code())
+        .map_err(|e| e.to_string())?;
+    let bridge = BrowserBridge::new(codigo, Some(log.clone()));
+    dispatcher.set_browser(Some(bridge.clone()));
+    let aviso = app.clone();
+    bridge.set_change_hook(Some(Arc::new(move || emit_browser(&aviso))));
+
     let device = DeviceInfo {
         name: nome_do_computador(),
         os: std::env::consts::OS.to_string(),
@@ -217,7 +258,57 @@ pub fn boot(app: &AppHandle) -> Result<AppState, String> {
         status: Arc::new(Mutex::new(Status::Idle)),
         device,
         client: Mutex::new(None),
+        bridge,
+        ext_code_path,
+        bridge_server: Mutex::new(None),
+        bridge_error: Mutex::new(None),
     })
+}
+
+/// (Re)liga o servidor local da extensão conforme a configuração atual.
+pub fn restart_bridge(app: &AppHandle) {
+    let estado = app.state::<AppState>();
+    // Soltar o servidor antigo fecha a porta e derruba a extensão conectada.
+    let anterior = estado
+        .bridge_server
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .take();
+    drop(anterior);
+    *estado
+        .bridge_error
+        .lock()
+        .unwrap_or_else(|p| p.into_inner()) = None;
+
+    let (ligada, porta) = {
+        let conf = estado.config.lock().unwrap_or_else(|p| p.into_inner());
+        (conf.browser_bridge_enabled, conf.browser_bridge_port)
+    };
+    if ligada {
+        match estado.bridge.start(porta) {
+            Ok(servidor) => {
+                *estado
+                    .bridge_server
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner()) = Some(servidor);
+            }
+            Err(e) => {
+                estado.note_error(&format!("[extensao] porta {porta} indisponível: {e}"));
+                *estado
+                    .bridge_error
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner()) = Some(e.to_string());
+            }
+        }
+    }
+    emit_browser(app);
+}
+
+/// Avisa a janela que o estado da extensão mudou.
+pub fn emit_browser(app: &AppHandle) {
+    if let Some(estado) = app.try_state::<AppState>() {
+        let _ = app.emit("browser_status", estado.snapshot()["browser"].clone());
+    }
 }
 
 /// (Re)inicia a conexão com o servidor conforme a configuração atual.

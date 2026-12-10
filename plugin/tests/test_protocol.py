@@ -101,10 +101,14 @@ def test_parse_hello_strips_control_characters(P):
 
 
 # ---------- parâmetros das ferramentas ----------
-def test_tool_map_covers_all_six_tools(P):
+def test_tool_map_covers_all_fifteen_tools(P):
     assert set(P.TOOL_MAP) == {"desktop_app_list", "desktop_app_open", "desktop_app_close",
-                               "local_file_read", "local_file_write", "local_file_list"}
+                               "local_file_read", "local_file_write", "local_file_list",
+                               "browser_abas", "browser_ler_pagina", "browser_clicar", "browser_digitar",
+                               "browser_rolar", "browser_navegar", "browser_abrir_aba", "browser_captura_tela",
+                               "browser_fechar_aba"}
     assert set(P.TOOL_MAP.values()) == set(P.WIRE_TOOLS)
+    assert not any(name.startswith("javis_") for name in P.TOOL_MAP)
 
 
 @pytest.mark.parametrize("name,kind", [
@@ -251,7 +255,95 @@ def test_server_messages_validate_against_schema(P, schema_validator):
 def test_built_requests_validate_against_schema(P, schema_validator):
     cases = [("desktop_app_list", {}), ("desktop_app_open", {"name": "https://a.com"}), ("desktop_app_close", {"name": "Excel"}),
              ("local_file_read", {"path": "/a"}), ("local_file_write", {"path": "/a", "content": "x"}),
-             ("local_file_list", {"path": "/a"})]
+             ("local_file_list", {"path": "/a"}),
+             ("browser_abas", {}), ("browser_ler_pagina", {"tab_id": 3}),
+             ("browser_clicar", {"tab_id": 3, "ref": "e1"}),
+             ("browser_digitar", {"tab_id": 3, "ref": "e1", "text": "oi", "submit": True}),
+             ("browser_rolar", {"tab_id": 3, "direction": "bottom"}), ("browser_rolar", {"tab_id": 3, "ref": "e2"}),
+             ("browser_navegar", {"tab_id": 3, "url": "https://a.com"}),
+             ("browser_navegar", {"tab_id": 3, "action": "back"}),
+             ("browser_abrir_aba", {"url": "https://a.com/x"}), ("browser_captura_tela", {"tab_id": 3}),
+             ("browser_fechar_aba", {"tab_id": 3})]
     for tool, args in cases:
         wire, params = P.build_request(tool, args)
         schema_validator.validate(P.make("request", {"tool": wire, "params": params, "timeout_ms": 30000}))
+
+
+# ---------- navegador ----------
+@pytest.mark.parametrize("name,args,wire,params", [
+    ("browser_abas", {}, "browser_tabs", {}),
+    ("browser_ler_pagina", {"tab_id": 4}, "browser_read", {"tab_id": 4, "max_chars": 20000, "include_elements": True}),
+    ("browser_ler_pagina", {"tab_id": 4, "max_chars": 800, "include_elements": False}, "browser_read",
+     {"tab_id": 4, "max_chars": 800, "include_elements": False}),
+    ("browser_clicar", {"tab_id": 4, "ref": "e12"}, "browser_click", {"tab_id": 4, "ref": "e12"}),
+    ("browser_digitar", {"tab_id": 4, "ref": "e1", "text": "oi"}, "browser_type",
+     {"tab_id": 4, "ref": "e1", "text": "oi", "clear": True, "submit": False}),
+    ("browser_rolar", {"tab_id": 4}, "browser_scroll", {"tab_id": 4, "direction": "down", "amount": 600}),
+    ("browser_rolar", {"tab_id": 4, "ref": "e3"}, "browser_scroll", {"tab_id": 4, "ref": "e3"}),
+    ("browser_navegar", {"tab_id": 4, "url": "https://a.com"}, "browser_navigate", {"tab_id": 4, "url": "https://a.com"}),
+    ("browser_navegar", {"tab_id": 4, "action": "reload"}, "browser_navigate", {"tab_id": 4, "action": "reload"}),
+    ("browser_abrir_aba", {"url": "http://a.com"}, "browser_open", {"url": "http://a.com"}),
+    ("browser_captura_tela", {"tab_id": 4}, "browser_screenshot", {"tab_id": 4}),
+    ("browser_fechar_aba", {"tab_id": 4}, "browser_close", {"tab_id": 4}),
+])
+def test_browser_build_request(P, name, args, wire, params):
+    assert P.build_request(name, args) == (wire, params)
+
+
+@pytest.mark.parametrize("name,args", [
+    ("browser_ler_pagina", {}), ("browser_ler_pagina", {"tab_id": "4"}), ("browser_ler_pagina", {"tab_id": True}),
+    ("browser_ler_pagina", {"tab_id": -1}), ("browser_ler_pagina", {"tab_id": 4, "max_chars": 10}),
+    ("browser_ler_pagina", {"tab_id": 4, "max_chars": 999999}),
+    ("browser_clicar", {"tab_id": 4}), ("browser_clicar", {"tab_id": 4, "ref": "a b"}),
+    ("browser_clicar", {"tab_id": 4, "ref": "x" * 33}), ("browser_digitar", {"tab_id": 4, "ref": "e1"}),
+    ("browser_digitar", {"tab_id": 4, "ref": "e1", "text": "x" * 10001}),
+    ("browser_rolar", {"tab_id": 4, "direction": "sideways"}), ("browser_rolar", {"tab_id": 4, "amount": 0}),
+    ("browser_rolar", {"tab_id": 4, "ref": "e1", "direction": "up"}),
+    ("browser_navegar", {"tab_id": 4}), ("browser_navegar", {"tab_id": 4, "url": "https://a.com", "action": "back"}),
+    ("browser_navegar", {"tab_id": 4, "url": "javascript:alert(1)"}), ("browser_navegar", {"tab_id": 4, "action": "stop"}),
+    ("browser_abrir_aba", {}), ("browser_abrir_aba", {"url": "file:///etc/passwd"}),
+    ("browser_abrir_aba", {"url": "chrome://settings"}), ("browser_abrir_aba", {"url": "https://"}),
+    ("browser_abrir_aba", {"url": "https://a.com/" + "x" * 2100}),
+    ("browser_fechar_aba", {}), ("browser_captura_tela", {"tab_id": 99999999999}),
+])
+def test_browser_build_request_rejects_bad_args(P, name, args):
+    with pytest.raises(P.ToolArgsError):
+        P.build_request(name, args)
+
+
+def test_browser_timeouts(P):
+    for wire in ("browser_click", "browser_type", "browser_navigate", "browser_open"):
+        assert P.timeout_for(wire) == P.MAX_TIMEOUT_MS
+    for wire in ("browser_tabs", "browser_read", "browser_scroll", "browser_screenshot", "browser_close", "file_read"):
+        assert P.timeout_for(wire) == P.DEFAULT_TIMEOUT_MS
+
+
+def test_browser_target_never_has_typed_text_or_full_url(P):
+    wire, params = P.build_request("browser_digitar", {"tab_id": 4, "ref": "e1", "text": "SENHA-SECRETA"})
+    assert "SECRETA" not in P.target_of(wire, params) and P.target_of(wire, params) == "tab:4 ref:e1"
+    wire, params = P.build_request("browser_abrir_aba", {"url": "https://banco.com/conta?token=abc"})
+    assert P.target_of(wire, params) == "banco.com"
+
+
+def test_browser_format_result_marks_untrusted_and_truncates(P):
+    payload = {"ok": True, "result": {"title": "t", "text": "x" * 70000,
+                                      "elements": [{"ref": f"e{i}"} for i in range(400)]}}
+    out = json.loads(P.format_result("browser_ler_pagina", "browser_read", payload))
+    assert out["untrusted_content"] is True and "DADO" in out["note"]
+    assert len(out["text"]) == 60000 and out["truncated"] is True
+    assert len(out["elements"]) == 300 and out["elements_truncated"] is True
+
+
+def test_browser_format_result_screenshot_drops_base64(P):
+    payload = {"ok": True, "result": {"tab_id": 1, "mime": "image/png", "data_base64": "AAAA", "width": 2, "height": 2}}
+    text = P.format_result("browser_captura_tela", "browser_screenshot", payload, extra={"saved_path": "/tmp/x.png"})
+    assert "AAAA" not in text and json.loads(text)["saved_path"] == "/tmp/x.png"
+
+
+def test_browser_error_codes_are_known_and_explained(P):
+    assert {"browser_not_connected", "stale_ref"} <= set(P.REQUEST_ERROR_CODES)
+    err = {"ok": False, "error": {"code": "stale_ref", "message": ""}}
+    assert P.check_response("browser_click", err)["error"]["code"] == "stale_ref"
+    assert "clicar no ícone" in P.format_error("browser_not_connected")
+    assert "grupo CORTEX" in P.format_error("permission_denied", "", "browser_read")
+    assert "grupo CORTEX" not in P.format_error("permission_denied", "", "file_read")

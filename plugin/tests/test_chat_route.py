@@ -38,7 +38,7 @@ class Backend:
     def __init__(self, events=None, boom=False):
         self.events, self.boom, self.calls = events or [], boom, []
 
-    async def turn(self, session_key, text, context, new, allowed_tool_prefix):
+    async def turn(self, session_key, text, context, new, allowed_tool_prefix, principal_kind="browser"):
         self.calls.append((session_key, text, context, new, allowed_tool_prefix))
         if self.boom:
             raise RuntimeError("segredo interno")
@@ -171,3 +171,64 @@ def test_erro_do_backend_nao_vaza_detalhe_nem_token(cr, env, capfd):
     t = sse_text(r)
     assert "event: erro" in t and "segredo interno" not in t and tok not in t
     assert tok not in capfd.readouterr().err
+
+
+# ---------- ligação com o turno escopado do núcleo ----------
+
+class CtxSemApi:
+    """Núcleo antigo: sem register_scoped_chat."""
+    def __init__(self):
+        self.http = []
+
+    def register_http(self, path, handler, methods=("GET",), public=False, no_cookie=False):
+        self.http.append((path, handler, methods, public, no_cookie))
+
+
+class CtxComApi(CtxSemApi):
+    def __init__(self, recusa=False):
+        super().__init__()
+        self.declared, self.recusa, self.runs = None, recusa, []
+
+    def register_scoped_chat(self, name, tool_prefix, session_title, device_kind, **kw):
+        if self.recusa:
+            raise ValueError("recusado")
+        self.declared = (name, tool_prefix, session_title, device_kind)
+
+    async def run_scoped_chat(self, name, text, *, new=False, principal_kind=""):
+        self.runs.append((name, new, principal_kind))
+        yield {"type": "delta", "text": "oi"}
+        yield {"type": "done"}
+
+
+def test_register_sem_api_no_nucleo_deixa_a_rota_sem_backend_501(cr, env):
+    store, hub, browser, _ = env
+    ctx = CtxSemApi()
+    cr.register(ctx, lambda: hub)
+    path, handler, methods, public, no_cookie = ctx.http[0]
+    assert (path, methods, public, no_cookie) == ("chat", ("POST",), True, True)
+    resp = asyncio.run(handler(FakeReq({"mensagem": "oi"}, {"origin": EXT, "authorization": "Bearer " + browser})))
+    assert resp.status_code == 501
+
+
+def test_register_com_api_declara_chat_escopado_e_repassa_o_tipo_do_dispositivo(cr, env):
+    store, hub, browser, desktop = env
+    ctx = CtxComApi()
+    cr.register(ctx, lambda: hub)
+    assert ctx.declared == ("navegador", "browser_", "Navegador", "browser")
+    handler = ctx.http[0][1]
+    resp = asyncio.run(handler(FakeReq({"mensagem": "oi", "nova": True}, {"origin": EXT, "authorization": "Bearer " + browser})))
+    out = sse_text(resp)
+    assert "event: delta" in out and "event: fim" in out
+    assert ctx.runs == [("navegador", True, "browser")]
+    # token de outro tipo de dispositivo nunca chega ao núcleo
+    ctx.runs.clear()
+    resp = asyncio.run(handler(FakeReq({"mensagem": "oi"}, {"origin": EXT, "authorization": "Bearer " + desktop})))
+    assert resp.status_code == 401 and ctx.runs == []
+
+
+def test_register_com_declaracao_recusada_fica_sem_backend(cr, env):
+    store, hub, browser, _ = env
+    ctx = CtxComApi(recusa=True)
+    cr.register(ctx, lambda: hub)
+    resp = asyncio.run(ctx.http[0][1](FakeReq({"mensagem": "oi"}, {"origin": EXT, "authorization": "Bearer " + browser})))
+    assert resp.status_code == 501

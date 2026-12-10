@@ -578,3 +578,6 @@ def register(ctx):
     ctx.register_http("status", _route_status, methods=("GET",))
     ctx.register_http("revoke", _route_revoke, methods=("POST",))
     ctx.register_http("log", _route_log, methods=("GET",))
+    # Chat do painel lateral da extensão: só roda pelo turno escopado do núcleo (sem as permissões do dono).
+    from . import chat_route
+    chat_route.register(ctx, lambda: _hub())

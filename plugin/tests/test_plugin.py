@@ -42,8 +42,10 @@ class FakeCtx:
         self.tools[name] = {"description": description, "handler": handler, "schema": schema,
                             "min_mode": min_mode, "check_fn": check_fn}
 
-    def register_http(self, path, handler, methods=("GET",)):
+    def register_http(self, path, handler, methods=("GET",), public=False, no_cookie=False):
         self.routes[path] = (handler, tuple(methods))
+        self.route_flags = getattr(self, "route_flags", {})
+        self.route_flags[path] = (public, no_cookie)
 
     def on_unload(self, fn):
         self.unload.append(fn)
@@ -123,7 +125,9 @@ def test_register_declares_tools_modes_routes_and_unload(plugin, ctx):
         assert inspect.iscoroutinefunction(t["handler"]) and callable(t["check_fn"])
         assert t["schema"]["type"] == "object" and t["description"]
     assert {k: v[1] for k, v in ctx.routes.items()} == {"painel": ("GET",), "pair": ("POST",), "status": ("GET",),
-                                                        "revoke": ("POST",), "log": ("GET",)}
+                                                        "revoke": ("POST",), "log": ("GET",),
+                                                        "chat": ("POST",)}
+    assert ctx.route_flags["chat"] == (True, True)     # rota do chat: pública e sem cookie (autentica por token do dispositivo)
     assert len(ctx.unload) == 1 and plugin._hub().running
 
 

@@ -50,10 +50,12 @@ class ChatBackend:
 
     O backend TEM de: rodar o turno na sessão `session_key` (criando-a se não existir; `new=True` começa do zero),
     permitir APENAS ferramentas com prefixo `allowed_tool_prefix`, e recusar (erro) se não conseguir impor isso.
-    `principal_kind` é o tipo do dispositivo que a rota autenticou (sempre `DEVICE_KIND`)."""
+    `principal_kind` e `device_id` são o tipo e o id do dispositivo que a rota AUTENTICOU pelo token (nunca um campo do
+    corpo do pedido): sessão, trava e pasta de trabalho do núcleo ficam ligadas a eles e à conversa `session_key`."""
 
     async def turn(self, session_key: str, text: str, context: dict, new: bool,
-                   allowed_tool_prefix: str, principal_kind: str = DEVICE_KIND) -> AsyncIterator[dict]:  # pragma: no cover
+                   allowed_tool_prefix: str, principal_kind: str = DEVICE_KIND,
+                   device_id: str = "") -> AsyncIterator[dict]:  # pragma: no cover
         raise NotImplementedError
         yield {}
 
@@ -64,8 +66,10 @@ class ScopedBackend(ChatBackend):
     def __init__(self, ctx: Any):
         self.ctx = ctx
 
-    async def turn(self, session_key, text, context, new, allowed_tool_prefix, principal_kind=DEVICE_KIND):
-        async for ev in self.ctx.run_scoped_chat(session_key, text, new=new, principal_kind=principal_kind):
+    async def turn(self, session_key, text, context, new, allowed_tool_prefix, principal_kind=DEVICE_KIND,
+                   device_id=""):
+        async for ev in self.ctx.run_scoped_chat(session_key, text, new=new, principal_kind=principal_kind,
+                                                 device_id=device_id, conversation=SESSION_KEY):
             yield ev
 
 
@@ -214,7 +218,7 @@ def make_handler(get_hub: Callable[[], Any], backend: Optional[ChatBackend] = No
             try:
                 yield _sse("inicio", {})
                 async for ev in backend.turn(SESSION_KEY, format_message(text.strip(), context), context, new,
-                                             ALLOWED_TOOL_PREFIX, DEVICE_KIND):
+                                             ALLOWED_TOOL_PREFIX, DEVICE_KIND, device_id):
                     kind = ev.get("type") if isinstance(ev, dict) else None
                     if kind == "delta":
                         yield _sse("delta", {"texto": str(ev.get("text") or "")[:MAX_EVENT_TEXT]})

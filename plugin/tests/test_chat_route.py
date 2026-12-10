@@ -38,8 +38,10 @@ class Backend:
     def __init__(self, events=None, boom=False):
         self.events, self.boom, self.calls = events or [], boom, []
 
-    async def turn(self, session_key, text, context, new, allowed_tool_prefix, principal_kind="browser"):
+    async def turn(self, session_key, text, context, new, allowed_tool_prefix, principal_kind="browser",
+                   device_id=""):
         self.calls.append((session_key, text, context, new, allowed_tool_prefix))
+        self.devices = getattr(self, "devices", []) + [device_id]
         if self.boom:
             raise RuntimeError("segredo interno")
         for e in self.events:
@@ -194,8 +196,9 @@ class CtxComApi(CtxSemApi):
             raise ValueError("recusado")
         self.declared = (name, tool_prefix, session_title, device_kind)
 
-    async def run_scoped_chat(self, name, text, *, new=False, principal_kind=""):
+    async def run_scoped_chat(self, name, text, *, new=False, principal_kind="", device_id="", conversation=""):
         self.runs.append((name, new, principal_kind))
+        self.ids = getattr(self, "ids", []) + [(device_id, conversation)]
         yield {"type": "delta", "text": "oi"}
         yield {"type": "done"}
 
@@ -232,3 +235,17 @@ def test_register_com_declaracao_recusada_fica_sem_backend(cr, env):
     cr.register(ctx, lambda: hub)
     resp = asyncio.run(ctx.http[0][1](FakeReq({"mensagem": "oi"}, {"origin": EXT, "authorization": "Bearer " + browser})))
     assert resp.status_code == 501
+
+
+def test_o_id_do_dispositivo_vem_da_autenticacao_e_nunca_do_corpo(cr, env):
+    store, hub, browser, _ = env
+    ctx = CtxComApi()
+    cr.register(ctx, lambda: hub)
+    handler = ctx.http[0][1]
+    real = store.authenticate_token(browser, "1.1.1.1", "browser")["device"]["device_id"]
+    body = {"mensagem": "oi", "device_id": "outro-dispositivo", "dispositivo": "x", "conversa": "alheia"}
+    resp = asyncio.run(handler(FakeReq(body, {"origin": EXT, "authorization": "Bearer " + browser})))
+    sse_text(resp)
+    assert ctx.ids[-1] == (real, "navegador")
+    assert ctx.ids == [(real, "navegador")]
+

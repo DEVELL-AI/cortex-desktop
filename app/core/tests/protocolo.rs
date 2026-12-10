@@ -443,11 +443,13 @@ fn tool_names_roundtrip_and_unknown_is_none() {
         Tool::FileRead,
         Tool::FileWrite,
         Tool::FileList,
+        Tool::Terminal,
     ] {
         assert_eq!(Tool::parse(tool.as_str()), Some(tool));
     }
     assert_eq!(Tool::parse("local_run"), None);
-    assert_eq!(Tool::parse("file_delete"), None);
+    assert_eq!(Tool::parse("file_copy"), None);
+    assert_eq!(Tool::parse("terminal"), Some(Tool::Terminal));
 }
 
 #[test]

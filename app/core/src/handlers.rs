@@ -13,10 +13,10 @@
 //! O código aqui é síncrono e bloqueante; o cliente WebSocket o roda em
 //! `spawn_blocking` com prazo (`timeout_ms`).
 
+use std::collections::HashMap;
 use std::fs;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
-use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::thread;
@@ -35,11 +35,11 @@ use crate::apps::{
 use crate::browser_tools::{self, BrowserLink};
 use crate::log::{Level, LocalLog};
 use crate::pause::PauseState;
-use crate::terminal;
 use crate::permissions::{Access, FolderPermissions, PermissionError};
 use crate::protocol::{
     rfc3339_utc, ErrorCode, IncomingRequest, Limits, Tool, ToolError, MAX_PATH_LEN,
 };
+use crate::terminal;
 
 static TMP_COUNTER: AtomicU64 = AtomicU64::new(1);
 
@@ -623,7 +623,9 @@ impl Dispatcher {
                     // Terminal: só o resumo; a saída do comando nunca vai para o log.
                     (None, Some(code)) => format!(
                         "ok exit={}{}",
-                        code.as_i64().map(|c| c.to_string()).unwrap_or_else(|| "-".into()),
+                        code.as_i64()
+                            .map(|c| c.to_string())
+                            .unwrap_or_else(|| "-".into()),
                         if value.get("timed_out") == Some(&Value::Bool(true)) {
                             " timed_out"
                         } else {
@@ -751,7 +753,11 @@ impl Dispatcher {
                 self.confirm_full(ConfirmAction::TerminalRisky, &shown, req)?;
             }
             terminal::Level::Free if settings.mode == TerminalMode::Ask => {
-                self.confirm_full(ConfirmAction::TerminalCommand, &visible_command(&command), req)?;
+                self.confirm_full(
+                    ConfirmAction::TerminalCommand,
+                    &visible_command(&command),
+                    req,
+                )?;
             }
             terminal::Level::Free => {}
         }
@@ -785,10 +791,16 @@ impl Dispatcher {
         let outcome = outcome.map_err(|e| ToolError::new(ErrorCode::Internal, &e))?;
         match outcome.stopped {
             Some(terminal::Stop::Paused) => {
-                return Err(ToolError::new(ErrorCode::Paused, "o app foi pausado; o comando foi interrompido"))
+                return Err(ToolError::new(
+                    ErrorCode::Paused,
+                    "o app foi pausado; o comando foi interrompido",
+                ))
             }
             Some(terminal::Stop::Cancelled) => {
-                return Err(ToolError::new(ErrorCode::Cancelled, "request cancelado; o comando foi interrompido"))
+                return Err(ToolError::new(
+                    ErrorCode::Cancelled,
+                    "request cancelado; o comando foi interrompido",
+                ))
             }
             None => {}
         }
@@ -2485,7 +2497,10 @@ mod tests {
     #[test]
     fn terminal_is_off_by_default_with_a_clear_error() {
         let f = fixture();
-        assert_eq!(f.dispatcher.terminal_settings(), TerminalSettings::default());
+        assert_eq!(
+            f.dispatcher.terminal_settings(),
+            TerminalSettings::default()
+        );
         assert!(!TerminalSettings::default().enabled);
         let err = term(&f, "echo oi").unwrap_err();
         assert_eq!(err.code, ErrorCode::PermissionDenied);
@@ -2516,7 +2531,11 @@ mod tests {
         }
         let missing = f.root.join("nao-existe").to_string_lossy().into_owned();
         assert_eq!(
-            code(call(&f, "terminal", json!({ "command": "echo", "cwd": missing }))),
+            code(call(
+                &f,
+                "terminal",
+                json!({ "command": "echo", "cwd": missing })
+            )),
             ErrorCode::NotFound
         );
         let file = f.root.join("arq.txt");
@@ -2700,7 +2719,10 @@ mod tests {
             "echo SAIDA-NAO-VAI-PRO-LOG; echo token=abc123VALORSECRETO >/dev/null",
         )
         .unwrap();
-        assert!(out["stdout"].as_str().unwrap().contains("SAIDA-NAO-VAI-PRO-LOG"));
+        assert!(out["stdout"]
+            .as_str()
+            .unwrap()
+            .contains("SAIDA-NAO-VAI-PRO-LOG"));
         let log = f.log.tail(20).unwrap().join("\n");
         assert!(log.contains("tool=terminal"));
         assert!(log.contains("echo "));
@@ -2717,7 +2739,10 @@ mod tests {
         let f = fixture();
         terminal_on(&f, TerminalMode::Run);
         let out = term(&f, "env").unwrap();
-        assert!(!out["stdout"].as_str().unwrap().contains("valor-do-token-123"));
+        assert!(!out["stdout"]
+            .as_str()
+            .unwrap()
+            .contains("valor-do-token-123"));
     }
 
     #[test]

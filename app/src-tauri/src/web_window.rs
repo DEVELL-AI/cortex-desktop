@@ -22,7 +22,7 @@ const POLL: Duration = Duration::from_millis(300);
 const MARK: &str = "__cx=";
 
 /// Roda em toda página da janela. Só observa e escreve o resultado no fragmento.
-const INIT_SCRIPT: &str = r#"
+const INIT_SCRIPT: &str = r##"
 (function () {
   if (window.__cxHuman) return; window.__cxHuman = true;
   var last = "";
@@ -47,7 +47,7 @@ const INIT_SCRIPT: &str = r#"
   }
   setInterval(tick, 700);
 })();
-"#;
+"##;
 
 #[derive(Deserialize)]
 struct Reading {

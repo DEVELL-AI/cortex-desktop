@@ -128,7 +128,8 @@ pub fn pause_verdict(tool: Tool, effect: Effect) -> PauseVerdict {
             | Tool::BrowserTabs
             | Tool::BrowserRead
             | Tool::BrowserScroll
-            | Tool::BrowserScreenshot,
+            | Tool::BrowserScreenshot
+            | Tool::WebFetch,
             Effect::Started,
         ) => PauseVerdict::Refuse,
     }

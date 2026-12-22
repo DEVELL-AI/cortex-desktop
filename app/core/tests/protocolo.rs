@@ -444,6 +444,7 @@ fn tool_names_roundtrip_and_unknown_is_none() {
         Tool::FileWrite,
         Tool::FileList,
         Tool::Terminal,
+        Tool::WebFetch,
     ] {
         assert_eq!(Tool::parse(tool.as_str()), Some(tool));
     }

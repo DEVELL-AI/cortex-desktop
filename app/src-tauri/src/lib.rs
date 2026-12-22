@@ -10,6 +10,7 @@ mod i18n;
 mod state;
 mod tray;
 mod vault_keyring;
+mod web_window;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -28,6 +29,11 @@ pub fn run() {
             None,
         ))
         .setup(|app| {
+            // macOS: app só de barra superior. Sem ícone no Dock; a janela abre
+            // pelo ícone da barra. (O Info.plist com LSUIElement evita o piscar
+            // do Dock na abertura; aqui garantimos o mesmo em tempo de execução.)
+            #[cfg(target_os = "macos")]
+            app.set_activation_policy(tauri::ActivationPolicy::Accessory);
             let handle = app.handle().clone();
             let estado = state::boot(&handle).map_err(Box::<dyn std::error::Error>::from)?;
             handle.manage(estado);

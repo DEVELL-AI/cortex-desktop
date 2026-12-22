@@ -40,6 +40,7 @@ use crate::protocol::{
     rfc3339_utc, ErrorCode, IncomingRequest, Limits, Tool, ToolError, MAX_PATH_LEN,
 };
 use crate::terminal;
+use crate::web_human::{self, WebHumanLink};
 
 static TMP_COUNTER: AtomicU64 = AtomicU64::new(1);
 
@@ -230,6 +231,10 @@ pub struct Dispatcher {
     browser: RwLock<Option<Arc<dyn BrowserLink>>>,
     /// Configuração do terminal (desligado por padrão).
     terminal: RwLock<TerminalSettings>,
+    /// Janela do navegador humano; `None` enquanto desligada.
+    web: RwLock<Option<Arc<dyn WebHumanLink>>>,
+    /// Um pedido por vez e no máximo `MAX_PER_HOUR` por hora.
+    web_guard: Mutex<WebGuard>,
     /// Requests em andamento que sabem ser cancelados de fora (terminal).
     running: Mutex<HashMap<String, Arc<AtomicBool>>>,
 }
@@ -498,6 +503,42 @@ fn terminal_log_target(command: &str) -> String {
     truncate_chars(&crate::log::redact(&one_line), 200)
 }
 
+/// Controle do navegador humano: um pedido por vez e teto por hora.
+#[derive(Default)]
+struct WebGuard {
+    busy: bool,
+    started: Vec<Instant>,
+}
+
+/// Vaga do navegador humano; devolve a vaga ao sair.
+struct WebSlot<'a>(&'a Mutex<WebGuard>);
+
+impl<'a> WebSlot<'a> {
+    fn take(guard: &'a Mutex<WebGuard>) -> Result<Self, ToolError> {
+        let mut g = guard.lock().unwrap_or_else(|p| p.into_inner());
+        if g.busy {
+            return Err(ToolError::new(
+                ErrorCode::Internal,
+                "outra página está sendo aberta; tente de novo depois",
+            ));
+        }
+        let hour = Duration::from_secs(3600);
+        g.started.retain(|t| t.elapsed() < hour);
+        if g.started.len() >= web_human::MAX_PER_HOUR {
+            return Err(denied("limite de páginas por hora do navegador humano atingido"));
+        }
+        g.busy = true;
+        g.started.push(Instant::now());
+        Ok(WebSlot(guard))
+    }
+}
+
+impl Drop for WebSlot<'_> {
+    fn drop(&mut self) {
+        self.0.lock().unwrap_or_else(|p| p.into_inner()).busy = false;
+    }
+}
+
 fn truncate_chars(text: &str, max: usize) -> String {
     text.chars().take(max).collect()
 }
@@ -523,6 +564,8 @@ impl Dispatcher {
             options,
             browser: RwLock::new(None),
             terminal: RwLock::new(TerminalSettings::default()),
+            web: RwLock::new(None),
+            web_guard: Mutex::new(WebGuard::default()),
             running: Mutex::new(HashMap::new()),
         }
     }
@@ -564,6 +607,11 @@ impl Dispatcher {
             .unwrap_or(settings.default_timeout_secs)
             .clamp(1, settings.max_timeout_secs.max(1));
         Some(Duration::from_secs(secs + TERMINAL_OUTER_EXTRA_SECS))
+    }
+
+    /// Liga (ou desliga, com `None`) a janela do navegador humano.
+    pub fn set_web_human(&self, link: Option<Arc<dyn WebHumanLink>>) {
+        *self.web.write().unwrap_or_else(|p| p.into_inner()) = link;
     }
 
     /// Liga (ou desliga, com `None`) a ponte da extensão do navegador.
@@ -675,11 +723,51 @@ impl Dispatcher {
             | Tool::BrowserScreenshot
             | Tool::BrowserClose => self.browser_tool(tool, req, target),
             Tool::Terminal => self.terminal_tool(req, parse_params(&req.params)?, target),
+            Tool::WebFetch => self.web_fetch_tool(req, target),
             Tool::FileMove | Tool::FileMkdir | Tool::FileDelete => Err(ToolError::new(
                 ErrorCode::UnsupportedTool,
                 "ferramenta ainda não disponível",
             )),
         }
+    }
+
+    // ---------- navegador humano ----------
+
+    /// `web_fetch`: abre a página numa janela do app (IP do usuário). Um pedido por vez, volume limitado,
+    /// só endereços públicos. Quem conclui a verificação do site é sempre o usuário.
+    fn web_fetch_tool(&self, req: &IncomingRequest, target: &mut Option<String>) -> ToolResult {
+        let prepared = web_human::prepare(&req.params)?;
+        *target = Some(prepared.host.clone());
+        let link = self
+            .web
+            .read()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone()
+            .ok_or_else(|| denied("navegador humano desligado no app"))?;
+        let _slot = WebSlot::take(&self.web_guard)?;
+        self.ensure_active()?;
+
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.running
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .insert(req.id.clone(), cancel.clone());
+        // O prazo da janela fica abaixo do prazo do request, para a resposta voltar a tempo.
+        let deadline = Duration::from_millis(req.timeout_ms)
+            .saturating_sub(Duration::from_secs(5))
+            .max(Duration::from_secs(10));
+        let outcome = link.fetch(&prepared, deadline, &|| {
+            cancel.load(Ordering::SeqCst) || self.pause.is_paused()
+        });
+        self.running
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .remove(&req.id);
+
+        // Pausar enquanto a janela estava aberta cancela o pedido.
+        self.ensure_active()?;
+        let page = outcome.map_err(web_human::map_error)?;
+        Ok(web_human::result_json(page, prepared.max_chars))
     }
 
     // ---------- terminal ----------
@@ -2781,5 +2869,105 @@ mod tests {
             f.dispatcher.outer_timeout(&request("file_read", json!({}))),
             None
         );
+    }
+
+    // ----- navegador humano (web_fetch) -----
+
+    struct FakeWeb {
+        reply: Mutex<Option<Result<crate::web_human::WebPage, crate::web_human::WebError>>>,
+        seen: Mutex<Vec<String>>,
+    }
+
+    impl FakeWeb {
+        fn new(reply: Result<crate::web_human::WebPage, crate::web_human::WebError>) -> Arc<Self> {
+            Arc::new(Self {
+                reply: Mutex::new(Some(reply)),
+                seen: Mutex::new(Vec::new()),
+            })
+        }
+    }
+
+    impl WebHumanLink for FakeWeb {
+        fn fetch(
+            &self,
+            request: &web_human::WebRequest,
+            _deadline: Duration,
+            _should_stop: &dyn Fn() -> bool,
+        ) -> Result<web_human::WebPage, web_human::WebError> {
+            self.seen.lock().unwrap().push(request.url.clone());
+            self.reply
+                .lock()
+                .unwrap()
+                .take()
+                .unwrap_or(Err(web_human::WebError::Timeout))
+        }
+    }
+
+    fn ok_page() -> web_human::WebPage {
+        web_human::WebPage::Ok {
+            url: "https://exemplo.com.br/".into(),
+            http: Some(200),
+            title: Some("Lei".into()),
+            text: "texto da lei".into(),
+        }
+    }
+
+    #[test]
+    fn web_fetch_is_off_until_the_shell_turns_it_on() {
+        let f = fixture();
+        let r = call(&f, "web_fetch", json!({ "url": "https://exemplo.com.br/" }));
+        assert_eq!(code(r), ErrorCode::PermissionDenied);
+    }
+
+    #[test]
+    fn web_fetch_returns_labeled_text_and_logs_only_the_host() {
+        let f = fixture();
+        let link = FakeWeb::new(Ok(ok_page()));
+        f.dispatcher.set_web_human(Some(link.clone()));
+        let report = f
+            .dispatcher
+            .handle(&request("web_fetch", json!({ "url": "https://exemplo.com.br/lei?x=1" })));
+        let v = report.outcome.unwrap();
+        assert_eq!(v["status"], "ok");
+        assert_eq!(v["text"], "texto da lei");
+        assert_eq!(v["untrusted_content"], true);
+        assert_eq!(report.target.as_deref(), Some("exemplo.com.br"));
+        assert_eq!(link.seen.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn web_fetch_validates_before_opening_anything() {
+        let f = fixture();
+        let link = FakeWeb::new(Ok(ok_page()));
+        f.dispatcher.set_web_human(Some(link.clone()));
+        for bad in ["http://localhost/", "http://192.168.0.1/", "ftp://exemplo.com/"] {
+            assert!(call(&f, "web_fetch", json!({ "url": bad })).is_err(), "{bad}");
+        }
+        assert!(link.seen.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn web_fetch_maps_window_failures_and_pause() {
+        let f = fixture();
+        f.dispatcher
+            .set_web_human(Some(FakeWeb::new(Err(web_human::WebError::Declined))));
+        let r = call(&f, "web_fetch", json!({ "url": "https://exemplo.com.br/" }));
+        assert_eq!(code(r), ErrorCode::UserDeclined);
+
+        f.pause.set_paused(true);
+        let r = call(&f, "web_fetch", json!({ "url": "https://exemplo.com.br/" }));
+        assert_eq!(code(r), ErrorCode::Paused);
+    }
+
+    #[test]
+    fn web_fetch_has_an_hourly_ceiling() {
+        let f = fixture();
+        for _ in 0..web_human::MAX_PER_HOUR {
+            f.dispatcher.set_web_human(Some(FakeWeb::new(Ok(ok_page()))));
+            assert!(call(&f, "web_fetch", json!({ "url": "https://exemplo.com.br/" })).is_ok());
+        }
+        f.dispatcher.set_web_human(Some(FakeWeb::new(Ok(ok_page()))));
+        let r = call(&f, "web_fetch", json!({ "url": "https://exemplo.com.br/" }));
+        assert_eq!(code(r), ErrorCode::PermissionDenied);
     }
 }

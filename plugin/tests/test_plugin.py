@@ -28,7 +28,7 @@ EXPECTED_MODES = {"desktop_app_list": "readonly", "desktop_app_open": "safe", "d
                   "browser_abas": "readonly", "browser_ler_pagina": "full", "browser_clicar": "full",
                   "browser_digitar": "full", "browser_rolar": "full", "browser_navegar": "full",
                   "browser_abrir_aba": "full", "browser_captura_tela": "full", "browser_fechar_aba": "full",
-                  "computador_terminal": "full"}
+                  "computador_terminal": "full", "web_ler_humano": "full"}
 
 
 class FakeCtx:
@@ -546,3 +546,112 @@ def test_painel_has_embed_mode_action_log_and_unpair_button(plugin, ctx):
     assert "embed" in html and "'log'" in html and "Registro de ações" in html
     assert "Desparear" in html and "Pareado desde" in html
     assert "innerHTML" not in html and "—" not in html
+
+
+# ---------- navegador humano (web_ler_humano) ----------
+def _fake_fallback(monkeypatch, plugin, result=None, error=None):
+    calls = []
+
+    def fake(base, url):
+        calls.append((base, url))
+        if error:
+            raise error
+        return result
+    monkeypatch.setenv("CORTEX_WEB_FETCH_FALLBACK_URL", "http://yaya-browser:8080/")
+    monkeypatch.setattr(plugin, "_fallback_fetch_sync", fake)
+    return calls
+
+
+def test_web_fetch_goes_to_the_app_first_and_marks_content_untrusted(plugin, ctx, owner, monkeypatch):
+    calls = _fake_fallback(monkeypatch, plugin, result={"status": "ok", "text": "servidor"})
+
+    async def scenario():
+        async with AsyncExitStack() as stack:
+            ws = await _pair_app(stack, ctx, plugin)
+            call = asyncio.create_task(call_tool(ctx, "web_ler_humano", {"url": "https://www.leismunicipais.com.br/x"}))
+            req = await recv_request(ws)
+            assert req["payload"]["tool"] == "web_fetch"
+            assert req["payload"]["params"]["url"] == "https://www.leismunicipais.com.br/x"
+            assert req["payload"]["timeout_ms"] == 120_000
+            await send(ws, "response", ok_response("web_fetch", {
+                "status": "ok", "url": "https://www.leismunicipais.com.br/x", "http": 200, "title": "Lei", "text": "texto da lei"}),
+                id_=req["id"])
+            out = json.loads(await call)
+            assert out["status"] == "ok" and out["text"] == "texto da lei" and out["untrusted_content"] is True
+            assert "origin" not in out
+    run(scenario())
+    assert calls == []
+
+
+def test_web_fetch_needs_validation_is_reported_without_text(plugin, ctx, owner):
+    async def scenario():
+        async with AsyncExitStack() as stack:
+            ws = await _pair_app(stack, ctx, plugin)
+            call = asyncio.create_task(call_tool(ctx, "web_ler_humano", {"url": "https://exemplo.com.br/"}))
+            req = await recv_request(ws)
+            await send(ws, "response", ok_response("web_fetch", {
+                "status": "needs_validation", "url": "https://exemplo.com.br/", "http": 403, "text": "nao deve passar"}),
+                id_=req["id"])
+            out = json.loads(await call)
+            assert out["status"] == "needs_validation" and "text" not in out and "contornar" in out["note"]
+    run(scenario())
+
+
+def test_web_fetch_user_decline_and_pause_never_fall_back_to_the_server(plugin, ctx, owner, monkeypatch):
+    calls = _fake_fallback(monkeypatch, plugin, result={"status": "ok", "text": "servidor"})
+
+    async def scenario(code):
+        async with AsyncExitStack() as stack:
+            ws = await _pair_app(stack, ctx, plugin)
+            call = asyncio.create_task(call_tool(ctx, "web_ler_humano", {"url": "https://exemplo.com.br/"}))
+            req = await recv_request(ws)
+            await send(ws, "response", err_response(code), id_=req["id"])
+            return await call
+    out = run(scenario("user_declined"))
+    assert out.startswith("ERROR: [failed]") and "fechou a janela" in out
+    out = run(scenario("paused"))
+    assert out.startswith("ERROR: [failed]") and "PAUSADO" in out
+    assert calls == []
+
+
+def test_web_fetch_old_app_without_the_tool_falls_back_to_the_server(plugin, ctx, owner, monkeypatch):
+    calls = _fake_fallback(monkeypatch, plugin, result={"status": "ok", "url": "https://exemplo.com.br/", "text": "do servidor"})
+
+    async def scenario():
+        async with AsyncExitStack() as stack:
+            ws = await _pair_app(stack, ctx, plugin)
+            call = asyncio.create_task(call_tool(ctx, "web_ler_humano", {"url": "https://exemplo.com.br/"}))
+            req = await recv_request(ws)
+            await send(ws, "response", err_response("unsupported_tool"), id_=req["id"])
+            return json.loads(await call)
+    out = run(scenario())
+    assert out["status"] == "ok" and out["origin"] == "servidor" and out["text"] == "do servidor"
+    assert calls == [("http://yaya-browser:8080", "https://exemplo.com.br/")]
+
+
+def test_web_fetch_without_app_uses_the_server_browser_and_reports_challenges(plugin, ctx, owner, monkeypatch):
+    calls = _fake_fallback(monkeypatch, plugin, result={"status": "needs_validation", "http": 403, "message": "valide na tela"})
+    out = json.loads(run(call_tool(ctx, "web_ler_humano", {"url": "https://exemplo.com.br/a"})))
+    assert out["status"] == "needs_validation" and out["origin"] == "servidor" and out["message"] == "valide na tela"
+    assert len(calls) == 1
+
+
+def test_web_fetch_without_app_and_without_fallback_says_how_to_fix(plugin, ctx, owner, monkeypatch):
+    monkeypatch.delenv("CORTEX_WEB_FETCH_FALLBACK_URL", raising=False)
+    out = run(call_tool(ctx, "web_ler_humano", {"url": "https://exemplo.com.br/a"}))
+    assert "parear o app" in out
+
+
+def test_web_fetch_server_failure_is_an_error_not_a_made_up_page(plugin, ctx, owner, monkeypatch):
+    _fake_fallback(monkeypatch, plugin, error=RuntimeError("boom"))
+    out = run(call_tool(ctx, "web_ler_humano", {"url": "https://exemplo.com.br/a"}))
+    assert out.startswith("ERROR: [failed]") and "RuntimeError" in out
+
+
+def test_web_fetch_refuses_internal_addresses_before_anything_is_sent(plugin, ctx, owner, monkeypatch):
+    calls = _fake_fallback(monkeypatch, plugin, result={"status": "ok", "text": "x"})
+    for bad in ("http://localhost:8080/", "http://127.0.0.1/", "http://192.168.0.1/x", "http://10.1.2.3/",
+                "http://172.20.0.5/", "http://[::1]/", "http://u:p@exemplo.com/", "ftp://exemplo.com/", "exemplo.com"):
+        out = run(call_tool(ctx, "web_ler_humano", {"url": bad}))
+        assert out.startswith("ERROR: [failed]"), bad
+    assert calls == []

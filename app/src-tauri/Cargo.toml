@@ -20,6 +20,7 @@ tauri-plugin-dialog = "2"
 tauri-plugin-autostart = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+percent-encoding = "2"
 # Cofre do sistema: Keychain no macOS, Credential Manager no Windows.
 keyring = { version = "3", features = ["apple-native", "windows-native"] }
 tokio = { version = "1", features = ["rt-multi-thread"] }

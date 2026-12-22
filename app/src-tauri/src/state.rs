@@ -278,6 +278,11 @@ pub fn boot(app: &AppHandle) -> Result<AppState, String> {
         .map_err(|e| e.to_string())?;
     let bridge = BrowserBridge::new(codigo, Some(log.clone()));
     dispatcher.set_browser(Some(bridge.clone()));
+    // Navegador humano: janela própria, no IP do usuário; ele conclui a verificação.
+    dispatcher.set_web_human(Some(Arc::new(crate::web_window::WebWindow::new(
+        app.clone(),
+        crate::web_window::profile_dir(app),
+    ))));
     let aviso = app.clone();
     bridge.set_change_hook(Some(Arc::new(move || emit_browser(&aviso))));
 

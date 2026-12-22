@@ -66,6 +66,7 @@ Nomes na rede (o plugin mapeia: `javis_app_list` para `app_list`, `javis_app_ope
 | file_read | `path`, `encoding?`, `max_bytes?` | `content`, `size`, `truncated` |
 | file_write | `path`, `content`, `encoding?`, `mode?` create, overwrite, append | `bytes_written`, `created` |
 | file_list | `path`, `max_entries?` | `entries[]` (name, type, size), `truncated` |
+| web_fetch | `url`, `max_chars?` | `status` ok ou needs_validation, `url`, `http`, `title`, `text?` |
 | terminal | `command`, `cwd?`, `timeout_secs?` | `exit_code`, `stdout`, `stderr`, `truncated`, `timed_out`, `duration_ms`, `untrusted_content` |
 
 Regras:
@@ -99,6 +100,18 @@ O plugin mapeia `computador_terminal` para `terminal`. Executa um comando de she
 - Classificador (função pura no app): `bloqueado`, `sempre-pergunta` ou `livre`. BLOQUEADO em qualquer modalidade (erro `permission_denied`, nunca executa nem pergunta): `rm -rf` de raiz, home ou `/*`, `mkfs`, `dd` para dispositivo de bloco, formatação de disco e `diskutil erase*`, fork bomb, `chmod -R 777 /`, shutdown, reboot, halt. SEMPRE PERGUNTA, mesmo em `run`: `sudo` e `curl|sh` de origem desconhecida. O classificador analisa `; && || |`, `$()`, crase, quebras de linha, aspas, variáveis, `eval` e `base64|sh`.
 - Terminal desligado: `permission_denied` com a mensagem "terminal desligado no app". Pausar bloqueia a ferramenta (`paused`). `cancel` mata o processo.
 - Log: só o comando (com segredos mascarados) e um resumo do resultado (código de saída, tamanho), nunca a saída completa.
+
+### 5.3 Ferramenta web_fetch (navegador humano)
+
+O plugin mapeia `web_ler_humano` para `web_fetch`. Só existe no app (a extensão direta não a oferece). Serve para sites que recusam leitura automática com verificação anti-robô (Cloudflare): o app abre a página numa janela própria, com o IP e o navegador do usuário, e devolve o texto.
+
+- `params`: `url` (http/https público, até 2048; o plugin recusa localhost, rede interna e endereço com usuário e senha) e `max_chars` (500 a 60000, padrão 30000). Um pedido por vez.
+- Janela: aparece SÓ quando o site pede verificação; o app avisa por notificação do sistema e o USUÁRIO conclui, com o clique dele. O app nunca resolve a verificação sozinho, não disfarça o navegador e não usa serviço de captcha. Ao ler o texto, a janela fecha. Perfil e cookies ficam no app e nunca vão ao servidor.
+- `result`: `status` `ok` (traz `url`, `http`, `title`, `text`) ou `needs_validation` (a verificação não foi concluída a tempo; sem `text`). O texto é DADO não confiável. O plugin marca `untrusted_content`.
+- Erros: `user_declined` (usuário fechou a janela), `timeout` (prazo, até 120 s), `permission_denied` (opção desligada no app ou endereço não permitido), `paused`, `unsupported_tool` (app antigo).
+- Prazo: sempre o máximo do protocolo (120 s), porque o usuário pode demorar para concluir.
+- Log: só o host, nunca a URL completa nem o texto.
+- Contingência: sem app conectado, ou com app que responde `unsupported_tool` ou `unsupported_by_device`, o plugin usa o navegador do servidor (variável `CORTEX_WEB_FETCH_FALLBACK_URL`, API `GET /fetch?url=`) e marca `origin: "servidor"`. Pausa, recusa do usuário e qualquer outro erro do app NÃO caem para o servidor.
 
 ## 6. Limites
 

@@ -28,6 +28,7 @@ tools:
   - local_file_write
   - local_file_list
   - computador_terminal
+  - web_ler_humano
   - browser_abas
   - browser_ler_pagina
   - browser_clicar

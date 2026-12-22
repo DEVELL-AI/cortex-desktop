@@ -23,3 +23,4 @@ pub mod sanitize;
 pub mod session;
 pub mod terminal;
 pub mod vault;
+pub mod web_human;

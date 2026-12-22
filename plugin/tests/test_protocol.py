@@ -101,12 +101,12 @@ def test_parse_hello_strips_control_characters(P):
 
 
 # ---------- parâmetros das ferramentas ----------
-def test_tool_map_covers_all_sixteen_tools(P):
+def test_tool_map_covers_all_seventeen_tools(P):
     assert set(P.TOOL_MAP) == {"desktop_app_list", "desktop_app_open", "desktop_app_close",
                                "local_file_read", "local_file_write", "local_file_list",
                                "browser_abas", "browser_ler_pagina", "browser_clicar", "browser_digitar",
                                "browser_rolar", "browser_navegar", "browser_abrir_aba", "browser_captura_tela",
-                               "browser_fechar_aba", "computador_terminal"}
+                               "browser_fechar_aba", "computador_terminal", "web_ler_humano"}
     assert set(P.TOOL_MAP.values()) == set(P.WIRE_TOOLS)
     assert not any(name.startswith("javis_") for name in P.TOOL_MAP)
 

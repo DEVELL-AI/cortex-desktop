@@ -65,6 +65,8 @@ pub enum Tool {
     FileDelete,
     /// Comando de shell no computador do usuário (opção do app, desligada por padrão).
     Terminal,
+    /// Lê uma página pública numa janela do app, no IP do usuário (navegador humano).
+    WebFetch,
 }
 
 impl Tool {
@@ -89,6 +91,7 @@ impl Tool {
             Tool::FileMkdir => "file_mkdir",
             Tool::FileDelete => "file_delete",
             Tool::Terminal => "terminal",
+            Tool::WebFetch => "web_fetch",
         }
     }
 
@@ -134,6 +137,7 @@ impl Tool {
             "file_mkdir" => Tool::FileMkdir,
             "file_delete" => Tool::FileDelete,
             "terminal" => Tool::Terminal,
+            "web_fetch" => Tool::WebFetch,
             _ => return None,
         })
     }
@@ -685,6 +689,7 @@ mod tests {
             Tool::FileMkdir,
             Tool::FileDelete,
             Tool::Terminal,
+            Tool::WebFetch,
         ] {
             assert_eq!(Tool::parse(tool.as_str()), Some(tool));
             assert_eq!(tool.is_browser(), tool.as_str().starts_with("browser_"));
